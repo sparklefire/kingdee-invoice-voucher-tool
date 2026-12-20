@@ -1,0 +1,169 @@
+"""凭证生成与金蝶 KIS Excel 输出。
+
+输出字段对齐 KIS旗舰版.xlsx 模板（36 列）。
+一张发票 = 一条凭证；分录：
+  借：应收账款
+  贷：主营业务收入
+  贷：应交税金——销项税额
+"""
+import datetime as dt
+import re
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+from openpyxl import Workbook
+
+from .chart import ChartOfAccounts
+from .config import ToolConfig
+from .models import Invoice
+
+# KIS旗舰版.xlsx 模板 36 列（顺序与模板一致）
+COLUMNS = [
+    "凭证日期", "会计年度", "会计期间", "凭证字", "凭证号", "科目代码", "科目名称",
+    "币别代码", "币别名称", "原币金额", "借方", "贷方", "制单", "审核", "核准",
+    "出纳", "经办", "结算方式", "结算号", "凭证摘要", "数量", "数量单位", "单价",
+    "参考信息", "业务日期", "往来业务编号", "附件数", "序号", "系统模块", "业务描述",
+    "汇率", "分录序号", "核算项目", "过账", "机制凭证", "现金流量",
+]
+
+
+class ValidationError(Exception):
+    """凭证生成校验失败。"""
+
+
+def _safe_filename(name: str) -> str:
+    """购买方名称转安全文件名。"""
+    name = re.sub(r'[\\/:*?"<>|\r\n]+', "_", name).strip()
+    return name or "未知购买方"
+
+
+def build_voucher_rows(inv: Invoice, voucher_no: int, chart: ChartOfAccounts,
+                       cfg: ToolConfig) -> List[Dict]:
+    """为一张发票生成三行分录数据（未写入 Excel 前的中间结构）。"""
+    date = inv.invoice_date or dt.date.today().isoformat()
+    year, month = int(date[:4]), int(date[5:7])
+    summary = inv.summary()
+    ref = f"{inv.invoice_type} {inv.invoice_number}".strip() if inv.invoice_type else (inv.invoice_number or "")
+
+    accounts = [
+        # (科目代码, 借方, 贷方, 摘要)
+        (cfg.accounts.receivable, inv.total, 0, summary),
+        (cfg.accounts.revenue, 0, inv.amount, summary),
+        (cfg.accounts.tax, 0, inv.tax, summary),
+    ]
+    rows = []
+    for idx, (code, debit, credit, summ) in enumerate(accounts):
+        acct_name = chart.name_of(code)
+        if acct_name is None:
+            raise ValidationError(
+                f"科目代码 {code} 在科目资料中不存在（来源文件: {inv.source_file}）"
+            )
+        rows.append({
+            "凭证日期": date,
+            "会计年度": year,
+            "会计期间": month,
+            "凭证字": cfg.voucher_word,
+            "凭证号": voucher_no,
+            "科目代码": code,
+            "科目名称": acct_name,
+            "币别代码": cfg.currency_code,
+            "币别名称": cfg.currency_name,
+            "原币金额": round((debit or 0) + (credit or 0), 2),
+            "借方": round(debit or 0, 2),
+            "贷方": round(credit or 0, 2),
+            "制单": cfg.maker,
+            "审核": "NONE",
+            "核准": "NONE",
+            "出纳": "NONE",
+            "经办": "正常",
+            "结算方式": cfg.settlement,
+            "结算号": "",
+            "凭证摘要": summ,
+            "数量": 0,
+            "数量单位": "*",
+            "单价": 0,
+            "参考信息": ref,
+            "业务日期": date,
+            "往来业务编号": "",
+            "附件数": 0,
+            "序号": "",
+            "系统模块": "",
+            "业务描述": "",
+            "汇率": 1,
+            "分录序号": idx,
+            "核算项目": None,
+            "过账": 0,
+            "机制凭证": "",
+            "现金流量": "",
+        })
+    return rows
+
+
+def validate_voucher(rows: List[Dict], inv: Invoice) -> List[str]:
+    """校验一张凭证的分录：借贷平衡、科目方向、金额一致性。"""
+    errors = []
+    debit_total = round(sum(r["借方"] for r in rows), 2)
+    credit_total = round(sum(r["贷方"] for r in rows), 2)
+    if abs(debit_total - credit_total) >= 0.01:
+        errors.append(
+            f"{inv.source_file}: 借贷不平衡（借方 {debit_total}，贷方 {credit_total}）"
+        )
+    if not inv.balance_ok():
+        errors.append(
+            f"{inv.source_file}: 价税合计({inv.total}) != 金额({inv.amount}) + 税额({inv.tax})"
+        )
+    for r in rows:
+        if r["借方"] and r["贷方"]:
+            errors.append(f"{inv.source_file}: 同一行同时出现借贷方（科目 {r['科目代码']}）")
+    return errors
+
+
+def group_by_buyer(invoices: List[Invoice]) -> Dict[str, List[Invoice]]:
+    """按购买方分组，保持发票处理顺序。"""
+    groups: Dict[str, List[Invoice]] = {}
+    for inv in invoices:
+        key = (inv.buyer_name or "未知购买方").strip()
+        groups.setdefault(key, []).append(inv)
+    return groups
+
+
+def write_buyer_workbook(buyer: str, invoices: List[Invoice], chart: ChartOfAccounts,
+                         cfg: ToolConfig, out_dir: str) -> Tuple[str, List[str]]:
+    """为一个购买方生成 XLSX，返回 (文件路径, 错误列表)。"""
+    errors: List[str] = []
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "KIS旗舰版"
+    ws.append(COLUMNS)
+
+    voucher_no = cfg.start_voucher_no
+    for inv in invoices:
+        try:
+            rows = build_voucher_rows(inv, voucher_no, chart, cfg)
+        except ValidationError as e:
+            errors.append(str(e))
+            continue
+        errors.extend(validate_voucher(rows, inv))
+        for row in rows:
+            ws.append([row[c] for c in COLUMNS])
+        voucher_no += 1
+
+    out_path = Path(out_dir) / f"{_safe_filename(buyer)}.xlsx"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(out_path))
+    return str(out_path), errors
+
+
+def generate(invoices: List[Invoice], chart: ChartOfAccounts, cfg: ToolConfig,
+             out_dir: str) -> Tuple[List[str], List[str]]:
+    """主生成流程：分组 -> 逐购买方输出 XLSX。
+
+    返回 (输出文件列表, 错误列表)。
+    """
+    groups = group_by_buyer(invoices)
+    outputs, errors = [], []
+    for buyer, invs in groups.items():
+        path, errs = write_buyer_workbook(buyer, invs, chart, cfg, out_dir)
+        outputs.append(path)
+        errors.extend(errs)
+    return outputs, errors
