@@ -40,3 +40,20 @@ class Invoice:
         item = self.items[0] if self.items else ""
         parts = [p for p in [self.invoice_number or "", self.buyer_name or "", item] if p]
         return "*".join(parts)
+
+    def _completeness_score(self) -> int:
+        """用于多候选解析择优：已识别字段越多分越高。"""
+        score = 0
+        if self.buyer_name:
+            score += 3
+        if self.invoice_number:
+            score += 2
+        if self.invoice_date:
+            score += 1
+        if self.amount is not None:
+            score += 2
+        if self.tax is not None:
+            score += 1
+        if self.total is not None:
+            score += 2
+        return score

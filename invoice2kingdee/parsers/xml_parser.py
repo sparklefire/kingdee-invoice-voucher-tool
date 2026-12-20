@@ -64,15 +64,9 @@ def _parse_date(s: str) -> Optional[str]:
     return None
 
 
-def parse(path: Path) -> Invoice:
-    inv = Invoice(source_file=path.name)
-    try:
-        tree = etree.parse(str(path))
-    except etree.XMLSyntaxError as e:
-        inv.parse_warnings.append(f"XML 解析失败: {e}")
-        return inv
-
-    root = tree.getroot()
+def _score_root(root) -> Invoice:
+    """从已解析的 XML root 提取发票字段（供 XML 与 OFD 复用）。"""
+    inv = Invoice(source_file="")
 
     # 数电发票：<EInvoice><GeneralInput>...<Item>...
     # 字段常以 <InvoiceItemBase><Name>购买方名称</Name><Value>xxx</Value> 形式出现
@@ -140,3 +134,15 @@ def parse(path: Path) -> Invoice:
         inv.total = round(inv.amount + inv.tax, 2)
         inv.parse_warnings.append("价税合计缺失，按 金额+税额 推算")
     return inv
+
+
+def parse(path: Path) -> Invoice:
+    inv = Invoice(source_file=path.name)
+    try:
+        tree = etree.parse(str(path))
+    except etree.XMLSyntaxError as e:
+        inv.parse_warnings.append(f"XML 解析失败: {e}")
+        return inv
+    result = _score_root(tree.getroot())
+    result.source_file = path.name
+    return result
