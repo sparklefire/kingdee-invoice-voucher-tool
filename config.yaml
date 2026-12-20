@@ -13,3 +13,4 @@ defaults:
   maker: "Manager"        # 制单人
   settlement: "*"         # 结算方式
   start_voucher_no: 1     # 起始凭证号
+  duplicate_policy: "warn" # 重复发票处理：warn=保留并告警，skip=跳过重复，error=保留但报错

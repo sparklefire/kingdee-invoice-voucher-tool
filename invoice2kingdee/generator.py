@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from openpyxl import Workbook
+from openpyxl.styles import Font
 
 from .chart import ChartOfAccounts
 from .config import ToolConfig
@@ -127,8 +128,14 @@ def group_by_buyer(invoices: List[Invoice]) -> Dict[str, List[Invoice]]:
     return groups
 
 
-def deduplicate_invoices(invoices: List[Invoice]) -> Tuple[List[Invoice], List[str]]:
-    """同一购买方下按发票号码去重；号码缺失时按来源文件名保留。"""
+def deduplicate_invoices(invoices: List[Invoice], policy: str = "warn") -> Tuple[List[Invoice], List[str]]:
+    """按购买方和发票号码检查重复。
+
+    默认 policy=warn：全部保留，只返回告警；policy=skip：保留首张，跳过后续重复；
+    policy=error：全部保留，但返回错误，由 CLI 以非零退出码提示人工处理。
+    """
+    if policy not in {"warn", "skip", "error"}:
+        raise ValueError(f"不支持的重复发票策略: {policy}")
     seen: Dict[Tuple[str, str], Invoice] = {}
     duplicates: List[str] = []
     result: List[Invoice] = []
@@ -136,11 +143,13 @@ def deduplicate_invoices(invoices: List[Invoice]) -> Tuple[List[Invoice], List[s
         buyer = (inv.buyer_name or "未知购买方").strip()
         key = (buyer, inv.invoice_number or f"file:{inv.source_file}")
         if key in seen:
-            duplicates.append(
+            message = (
                 f"{inv.source_file}: 与 {seen[key].source_file} 重复"
                 f"（购买方={buyer}，发票号码={inv.invoice_number or '未识别'}）"
             )
-            continue
+            duplicates.append(message)
+            if policy == "skip":
+                continue
         seen[key] = inv
         result.append(inv)
     return result, duplicates
@@ -179,12 +188,66 @@ def generate(invoices: List[Invoice], chart: ChartOfAccounts, cfg: ToolConfig,
 
     返回 (输出文件列表, 错误列表)。
     """
-    invoices, duplicate_warnings = deduplicate_invoices(invoices)
+    invoices, duplicate_messages = deduplicate_invoices(invoices, cfg.duplicate_policy)
     groups = group_by_buyer(invoices)
     outputs, errors = [], []
     for buyer, invs in groups.items():
         path, errs = write_buyer_workbook(buyer, invs, chart, cfg, out_dir)
         outputs.append(path)
         errors.extend(errs)
-    errors.extend(duplicate_warnings)
+    if cfg.duplicate_policy == "error":
+        errors.extend(duplicate_messages)
+    elif duplicate_messages:
+        errors.extend(duplicate_messages)
     return outputs, errors
+
+
+def write_validation_report(invoices: List[Invoice], outputs: List[str], errors: List[str],
+                            out_dir: str) -> str:
+    """写入校验报告 Excel，便于财务留存和人工复核。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "校验报告"
+    ws.append([
+        "来源文件", "购买方", "发票号码", "开票日期", "金额", "税额", "价税合计",
+        "信息完整", "借贷平衡", "解析告警", "校验问题"
+    ])
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+
+    error_by_file: Dict[str, List[str]] = {}
+    for err in errors:
+        file_part = err.split(":", 1)[0].strip()
+        error_by_file.setdefault(file_part, []).append(err)
+
+    for inv in invoices:
+        ws.append([
+            inv.source_file,
+            inv.buyer_name or "",
+            inv.invoice_number or "",
+            inv.invoice_date or "",
+            inv.amount,
+            inv.tax,
+            inv.total,
+            "是" if inv.is_complete else "否",
+            "是" if inv.balance_ok() else "否",
+            "; ".join(inv.parse_warnings),
+            "; ".join(error_by_file.get(inv.source_file, [])),
+        ])
+
+    ws2 = wb.create_sheet("输出文件")
+    ws2.append(["输出文件"])
+    ws2["A1"].font = Font(bold=True)
+    for path in outputs:
+        ws2.append([path])
+
+    ws3 = wb.create_sheet("全部校验问题")
+    ws3.append(["校验问题"])
+    ws3["A1"].font = Font(bold=True)
+    for err in errors:
+        ws3.append([err])
+
+    report_path = Path(out_dir) / "校验报告.xlsx"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(report_path))
+    return str(report_path)

@@ -6,7 +6,7 @@ from pathlib import Path
 from . import __version__
 from .chart import ChartOfAccounts
 from .config import ToolConfig
-from .generator import generate
+from .generator import generate, write_validation_report
 from .parsers import parse_dir, SUPPORTED_EXTS
 
 
@@ -17,7 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("input", help="发票文件目录（支持 图片/PDF/OFD/XML）")
     p.add_argument("-o", "--output", default="output", help="输出目录（默认 output/）")
-    p.add_argument("--config", default=None, help="配置文件路径（默认内置默认值）")
+    p.add_argument("--config", default=None, help="配置文件路径（默认自动查找 config.yaml）")
     p.add_argument("--accounts", default="科目.xls", help="科目资料文件（xls/xlsx/csv）")
     p.add_argument("--voucher-word", default=None, help="凭证字（覆盖配置）")
     p.add_argument("--maker", default=None, help="制单人（覆盖配置）")
@@ -35,7 +35,13 @@ def main(argv=None) -> int:
 
     # 配置
     try:
-        cfg = ToolConfig.load(args.config)
+        cfg_path = args.config
+        if cfg_path is None:
+            # 未显式指定时，优先使用工作目录下的 config.yaml
+            default_cfg = Path("config.yaml")
+            if default_cfg.exists():
+                cfg_path = str(default_cfg)
+        cfg = ToolConfig.load(cfg_path)
     except (FileNotFoundError, ValueError) as e:
         print(f"错误: {e}", file=sys.stderr)
         return 2
@@ -74,11 +80,13 @@ def main(argv=None) -> int:
 
     # 分组生成
     outputs, errors = generate(invoices, chart, cfg, args.output)
+    report_path = write_validation_report(invoices, outputs, errors, args.output)
 
     # 报告
     print(f"\n输出文件（{len(outputs)} 个）:")
     for path in outputs:
         print(f"  {path}")
+    print(f"  {report_path}")
 
     if errors:
         print(f"\n校验问题（{len(errors)} 条）:")

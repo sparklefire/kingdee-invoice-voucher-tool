@@ -22,6 +22,7 @@ class ToolConfig:
     maker: str = "Manager"         # 制单人
     settlement: str = "*"          # 结算方式
     start_voucher_no: int = 1      # 起始凭证号
+    duplicate_policy: str = "warn" # 重复发票策略：warn/skip/error
 
     @staticmethod
     def load(path: Optional[str] = None) -> "ToolConfig":
@@ -46,4 +47,5 @@ class ToolConfig:
             maker=str(defaults.get("maker", "Manager")),
             settlement=str(defaults.get("settlement", "*")),
             start_voucher_no=int(defaults.get("start_voucher_no", 1)),
+            duplicate_policy=str(defaults.get("duplicate_policy", "warn")).lower(),
         )

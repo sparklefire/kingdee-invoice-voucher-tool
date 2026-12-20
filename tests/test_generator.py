@@ -3,7 +3,7 @@ from invoice2kingdee.chart import ChartOfAccounts
 from invoice2kingdee.config import ToolConfig, AccountsConfig
 from invoice2kingdee.generator import (
     build_voucher_rows, validate_voucher, group_by_buyer,
-    write_buyer_workbook, generate, COLUMNS,
+    write_buyer_workbook, generate, write_validation_report, deduplicate_invoices, COLUMNS,
 )
 from invoice2kingdee.models import Invoice
 
@@ -104,24 +104,42 @@ def test_generate_end_to_end(tmp_path):
 
 
 def test_deduplicate_same_invoice_number(tmp_path):
-    from invoice2kingdee.generator import deduplicate_invoices
     invs = [
         make_invoice(buyer="甲公司", src="1.xml", no="SAME"),
         make_invoice(buyer="甲公司", src="1.pdf", no="SAME"),
         make_invoice(buyer="甲公司", src="2.xml", no="DIFF"),
     ]
-    kept, dups = deduplicate_invoices(invs)
-    assert len(kept) == 2
+    kept, dups = deduplicate_invoices(invs, policy="warn")
+    assert len(kept) == 3
     assert len(dups) == 1
     assert "重复" in dups[0]
 
+    kept, dups = deduplicate_invoices(invs, policy="skip")
+    assert len(kept) == 2
+    assert len(dups) == 1
+
 
 def test_deduplicate_missing_number_keeps_by_file():
-    from invoice2kingdee.generator import deduplicate_invoices
     invs = [
         make_invoice(buyer="甲公司", src="1.xml", no=""),
         make_invoice(buyer="甲公司", src="2.xml", no=""),
     ]
-    kept, dups = deduplicate_invoices(invs)
+    kept, dups = deduplicate_invoices(invs, policy="warn")
     assert len(kept) == 2
     assert dups == []
+
+
+def test_write_validation_report(tmp_path):
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    inv = make_invoice(buyer="甲公司", src="1.xml", no="N1")
+    inv.parse_warnings.append("测试告警")
+    out_dir = str(tmp_path / "out")
+    outputs, errors = generate([inv], chart, cfg, out_dir)
+    report = write_validation_report([inv], outputs, errors, out_dir)
+    assert report.endswith("校验报告.xlsx")
+
+    import openpyxl
+    wb = openpyxl.load_workbook(report)
+    assert wb["校验报告"].max_row == 2
+    assert wb["输出文件"].max_row == 2
