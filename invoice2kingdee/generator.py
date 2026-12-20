@@ -127,6 +127,25 @@ def group_by_buyer(invoices: List[Invoice]) -> Dict[str, List[Invoice]]:
     return groups
 
 
+def deduplicate_invoices(invoices: List[Invoice]) -> Tuple[List[Invoice], List[str]]:
+    """同一购买方下按发票号码去重；号码缺失时按来源文件名保留。"""
+    seen: Dict[Tuple[str, str], Invoice] = {}
+    duplicates: List[str] = []
+    result: List[Invoice] = []
+    for inv in invoices:
+        buyer = (inv.buyer_name or "未知购买方").strip()
+        key = (buyer, inv.invoice_number or f"file:{inv.source_file}")
+        if key in seen:
+            duplicates.append(
+                f"{inv.source_file}: 与 {seen[key].source_file} 重复"
+                f"（购买方={buyer}，发票号码={inv.invoice_number or '未识别'}）"
+            )
+            continue
+        seen[key] = inv
+        result.append(inv)
+    return result, duplicates
+
+
 def write_buyer_workbook(buyer: str, invoices: List[Invoice], chart: ChartOfAccounts,
                          cfg: ToolConfig, out_dir: str) -> Tuple[str, List[str]]:
     """为一个购买方生成 XLSX，返回 (文件路径, 错误列表)。"""
@@ -160,10 +179,12 @@ def generate(invoices: List[Invoice], chart: ChartOfAccounts, cfg: ToolConfig,
 
     返回 (输出文件列表, 错误列表)。
     """
+    invoices, duplicate_warnings = deduplicate_invoices(invoices)
     groups = group_by_buyer(invoices)
     outputs, errors = [], []
     for buyer, invs in groups.items():
         path, errs = write_buyer_workbook(buyer, invs, chart, cfg, out_dir)
         outputs.append(path)
         errors.extend(errs)
+    errors.extend(duplicate_warnings)
     return outputs, errors

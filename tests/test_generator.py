@@ -101,3 +101,27 @@ def test_generate_end_to_end(tmp_path):
     debit = sum(r[10] for r in data_rows)
     credit = sum(r[11] for r in data_rows)
     assert abs(debit - credit) < 0.01
+
+
+def test_deduplicate_same_invoice_number(tmp_path):
+    from invoice2kingdee.generator import deduplicate_invoices
+    invs = [
+        make_invoice(buyer="甲公司", src="1.xml", no="SAME"),
+        make_invoice(buyer="甲公司", src="1.pdf", no="SAME"),
+        make_invoice(buyer="甲公司", src="2.xml", no="DIFF"),
+    ]
+    kept, dups = deduplicate_invoices(invs)
+    assert len(kept) == 2
+    assert len(dups) == 1
+    assert "重复" in dups[0]
+
+
+def test_deduplicate_missing_number_keeps_by_file():
+    from invoice2kingdee.generator import deduplicate_invoices
+    invs = [
+        make_invoice(buyer="甲公司", src="1.xml", no=""),
+        make_invoice(buyer="甲公司", src="2.xml", no=""),
+    ]
+    kept, dups = deduplicate_invoices(invs)
+    assert len(kept) == 2
+    assert dups == []

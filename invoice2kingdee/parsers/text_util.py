@@ -57,6 +57,18 @@ def extract_invoice_number(lines: List[str]) -> Optional[str]:
     m = re.search(r"发票号码\s*[:：]?\s*(\d{20})", text)
     if m:
         return m.group(1)
+    # OCR 场景：号码中混入空格
+    m = re.search(r"发票号码\s*[:：]?\s*([\d][\d\s]{18,40})", text)
+    if m:
+        digits = re.sub(r"\D", "", m.group(1))
+        if len(digits) == 20:
+            return digits
+    # OCR 场景：号码行被截断或混入符号，收集标签后所有数字
+    m = re.search(r"发票号码\s*[:：]?\s*([^\n]+)", text)
+    if m:
+        digits = re.sub(r"\D", "", m.group(1))
+        if len(digits) >= 15:
+            return digits
     m = re.search(r"(?<!\d)(\d{20})(?!\d)", text)
     if m:
         return m.group(1)
@@ -72,6 +84,13 @@ def extract_date(lines: List[str]) -> Optional[str]:
     m = re.search(r"开票日期\s*[:：]?\s*(\d{4}\s*[-/年]\s*\d{1,2}\s*[-/月]\s*\d{1,2})", text)
     if m:
         return normalize_date(m.group(1))
+    # OCR 场景：日期数字之间混入空格，如 "2 0 2 6 年1 2 月0 2 日"
+    m = re.search(r"开票日期\s*[:：]?\s*([\d\s]{8,20}年[\d\s]{1,4}月[\d\s]{1,4}日)", text)
+    if m:
+        nums = re.sub(r"\D", "", m.group(1))
+        m2 = re.fullmatch(r"(\d{4})(\d{1,2})(\d{1,2})", nums)
+        if m2:
+            return f"{m2.group(1)}-{int(m2.group(2)):02d}-{int(m2.group(3)):02d}"
     return normalize_date(text)
 
 
@@ -95,6 +114,13 @@ def extract_amounts(lines: List[str]) -> dict:
     if m:
         result["amount"] = parse_amount(m.group(1))
         result["tax"] = parse_amount(m.group(2))
+
+    # OCR 场景：金额小数点前后混入空格，如 "¥276906. 38" 或 "¥ 8307.19"
+    if result["tax"] is None or result["amount"] is None:
+        m = re.search(r"合\s*计\s*[¥￥]?\s*([\d,]+)\.?\s*([\d]{1,2})\s*[¥￥]?\s*([\d,]+)\.?\s*([\d]{1,2})", text)
+        if m:
+            result["amount"] = parse_amount(m.group(1) + "." + m.group(2))
+            result["tax"] = parse_amount(m.group(3) + "." + m.group(4))
 
     # 兼容："金额合计" / "不含税金额" / "税率" 等分列形式
     if result["amount"] is None:
