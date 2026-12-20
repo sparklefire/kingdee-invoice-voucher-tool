@@ -16,6 +16,7 @@
 
 - 输出字段对齐 `KIS旗舰版.xlsx` 模板（36 个字段）。
 - 每张凭证校验借方合计 = 贷方合计；价税合计与（不含税金额 + 税额）不一致时报警。
+- 输出 `校验报告.xlsx`，汇总解析告警、关键信息不全、借贷不平、重复发票等问题。
 - 科目代码不写死，由 `config.yaml` + `科目.xls` 科目资料驱动；正式交付以客户金蝶账套导出的科目表为准。
 
 ## 环境要求
@@ -38,6 +39,10 @@ accounts:
   receivable: "1122"        # 应收账款（借方）
   revenue: "6001"           # 主营业务收入（贷方）
   tax: "2221.17"            # 销项税额（贷方），需在科目表中存在
+
+defaults:
+  start_voucher_no: 1
+  duplicate_policy: "warn"  # warn=保留并告警，skip=跳过重复，error=保留但报错
 ```
 
 科目代码必须在科目资料（`科目.xls` 或客户导出的科目表）中存在，否则工具报错。
@@ -69,7 +74,7 @@ invoice2kingdee/
   ocr.py           # tesseract 封装
   chart.py         # 科目资料加载与校验
   config.py        # 配置加载
-  generator.py     # 凭证生成与 Excel 输出
+  generator.py     # 凭证生成、Excel 输出与校验报告
 tests/             # pytest 单元测试
 samples/           # 演示样例生成器
 ```
