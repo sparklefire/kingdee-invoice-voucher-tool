@@ -1,0 +1,103 @@
+import os
+from invoice2kingdee.chart import ChartOfAccounts
+from invoice2kingdee.config import ToolConfig, AccountsConfig
+from invoice2kingdee.generator import (
+    build_voucher_rows, validate_voucher, group_by_buyer,
+    write_buyer_workbook, generate, COLUMNS,
+)
+from invoice2kingdee.models import Invoice
+
+
+def make_invoice(buyer="测试公司A", no="001", amount=100.0, tax=6.0, total=106.0,
+                 date="2026-12-01", src="a.xml"):
+    return Invoice(
+        source_file=src, buyer_name=buyer, invoice_date=date,
+        invoice_number=no, amount=amount, tax=tax, total=total,
+        items=["服务费"],
+    )
+
+
+def make_cfg():
+    # 用真实科目表中存在的科目：1122 应收、6001 收入；税额科目用 2221（应交税费）
+    return ToolConfig(accounts=AccountsConfig(receivable="1122", revenue="6001", tax="2221"))
+
+
+def test_build_voucher_rows_direction():
+    chart = ChartOfAccounts.load("科目.xls")
+    rows = build_voucher_rows(make_invoice(), 1, chart, make_cfg())
+    assert len(rows) == 3
+    # 借方应收账款
+    assert rows[0]["科目代码"] == "1122"
+    assert rows[0]["借方"] == 106.0 and rows[0]["贷方"] == 0
+    # 贷方收入
+    assert rows[1]["科目代码"] == "6001"
+    assert rows[1]["借方"] == 0 and rows[1]["贷方"] == 100.0
+    # 贷方税额
+    assert rows[2]["科目代码"] == "2221"
+    assert rows[2]["借方"] == 0 and rows[2]["贷方"] == 6.0
+    # 列与模板一致
+    assert list(rows[0].keys()) == COLUMNS
+
+
+def test_validate_voucher_balanced():
+    chart = ChartOfAccounts.load("科目.xls")
+    inv = make_invoice()
+    rows = build_voucher_rows(inv, 1, chart, make_cfg())
+    assert validate_voucher(rows, inv) == []
+
+
+def test_validate_voucher_unbalanced():
+    chart = ChartOfAccounts.load("科目.xls")
+    inv = make_invoice(total=999.0)  # 合计与金额+税额不符
+    rows = build_voucher_rows(inv, 1, chart, make_cfg())
+    errors = validate_voucher(rows, inv)
+    assert any("不平衡" in e for e in errors)
+
+
+def test_unknown_account_raises():
+    from invoice2kingdee.generator import ValidationError
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    cfg.accounts.tax = "9999"
+    try:
+        build_voucher_rows(make_invoice(), 1, chart, cfg)
+        assert False, "should raise"
+    except ValidationError:
+        pass
+
+
+def test_group_by_buyer():
+    invs = [make_invoice(buyer="A公司", src="1"), make_invoice(buyer="B公司", src="2"),
+            make_invoice(buyer="A公司", src="3")]
+    groups = group_by_buyer(invs)
+    assert list(groups.keys()) == ["A公司", "B公司"]
+    assert len(groups["A公司"]) == 2
+
+
+def test_generate_end_to_end(tmp_path):
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    invs = [
+        make_invoice(buyer="甲公司", src="1.xml", no="N1", amount=100.0, tax=6.0, total=106.0),
+        make_invoice(buyer="甲公司", src="2.xml", no="N2", amount=200.0, tax=12.0, total=212.0),
+        make_invoice(buyer="乙公司", src="3.xml", no="N3", amount=50.0, tax=3.0, total=53.0),
+    ]
+    out_dir = str(tmp_path / "out")
+    outputs, errors = generate(invs, chart, cfg, out_dir)
+    assert errors == []
+    assert len(outputs) == 2
+    names = sorted(os.path.basename(p) for p in outputs)
+    assert names == sorted(["甲公司.xlsx", "乙公司.xlsx"])
+
+    # 甲公司文件应有 2 张凭证 6 行分录，凭证号递增
+    import openpyxl
+    wb = openpyxl.load_workbook(outputs[0] if "甲" in outputs[0] else outputs[1])
+    ws = wb.active
+    data_rows = list(ws.iter_rows(min_row=2, values_only=True))
+    assert len(data_rows) == 6
+    voucher_nos = {r[4] for r in data_rows}
+    assert voucher_nos == {1, 2}
+    # 借贷平衡
+    debit = sum(r[10] for r in data_rows)
+    credit = sum(r[11] for r in data_rows)
+    assert abs(debit - credit) < 0.01
