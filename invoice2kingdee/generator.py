@@ -1,10 +1,10 @@
 """凭证生成与金蝶 KIS Excel 输出。
 
 输出字段对齐 KIS旗舰版.xlsx 模板（36 列）。
-一张发票 = 一条凭证；分录：
-  借：应收账款
-  贷：主营业务收入
-  贷：应交税金——销项税额
+处理进项发票（企业作为购买方收到的发票），一张发票 = 一条凭证；分录：
+  借：费用/资产科目（按 mapping_rules 规则匹配，如差旅费、招待费、办公费）
+  借：应交税费——进项税额
+  贷：应付账款
 """
 import datetime as dt
 import re
@@ -16,6 +16,7 @@ from openpyxl.styles import Font
 
 from .chart import ChartOfAccounts
 from .config import ToolConfig
+from .matcher import AccountMatcher
 from .models import Invoice
 
 # KIS旗舰版.xlsx 模板 36 列（顺序与模板一致）
@@ -40,21 +41,30 @@ def _safe_filename(name: str) -> str:
 
 def build_voucher_rows(inv: Invoice, voucher_no: int, chart: ChartOfAccounts,
                        cfg: ToolConfig) -> List[Dict]:
-    """为一张发票生成三行分录数据（未写入 Excel 前的中间结构）。
+    """为一张进项发票生成三行分录数据（未写入 Excel 前的中间结构）。
 
     分录序号在单张发票内从 0 开始连续编号。凭证号由调用方统一分配，
     同一发票编号的多个文件应传入相同凭证号。
+    借方费用科目由 mapping_rules 规则引擎按发票项目与销售方地域匹配。
     """
     date = inv.invoice_date or dt.date.today().isoformat()
     year, month = int(date[:4]), int(date[5:7])
     summary = inv.summary()
     ref = f"{inv.invoice_type} {inv.invoice_number}".strip() if inv.invoice_type else (inv.invoice_number or "")
 
+    # 借方费用科目：按规则匹配，未命中用兜底科目
+    matcher = AccountMatcher(cfg.mapping)
+    expense_account = matcher.match(inv.items, inv.buyer_name, inv.seller_name)
+    if not expense_account:
+        raise ValidationError(
+            f"未配置 mapping_rules 且无兜底科目，无法确定借方费用科目（来源文件: {inv.source_file}）"
+        )
+
     accounts = [
         # (科目代码, 借方, 贷方, 摘要)
-        (cfg.accounts.receivable, inv.total, 0, summary),
-        (cfg.accounts.revenue, 0, inv.amount, summary),
-        (cfg.accounts.tax, 0, inv.tax, summary),
+        (expense_account, inv.amount, 0, summary),      # 借：费用/资产（不含税金额）
+        (cfg.accounts.tax, inv.tax, 0, summary),        # 借：进项税额
+        (cfg.accounts.payable, 0, inv.total, summary),  # 贷：应付账款（价税合计）
     ]
     rows = []
     for idx, (code, debit, credit, summ) in enumerate(accounts):

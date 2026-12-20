@@ -29,6 +29,7 @@ def make_xml(inv: dict) -> bytes:
         v = etree.SubElement(it, "Value"); v.text = value
 
     field(gi, "买方名称", inv["buyer"])
+    field(gi, "销售方名称", inv["seller"])
     field(gi, "开票日期", inv["date"])
     field(gi, "发票号码", inv["no"])
     field(gi, "合计金额", inv["amount"])

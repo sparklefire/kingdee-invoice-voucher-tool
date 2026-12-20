@@ -1,9 +1,10 @@
-# 科目映射：三类凭证分录使用的科目代码
+# 进项票科目映射：三类凭证分录使用的科目代码
 # 科目代码必须存在于科目资料（科目.xls 或客户账套导出的科目表）中
+# 进项票分录：借 费用科目 + 借 进项税额，贷 应付账款
 accounts:
-  receivable: "1122"      # 应收账款（借方）
-  revenue: "6001"         # 主营业务收入（贷方）
-  tax: "2221"          # 销项税额（贷方）；科目.xls 中暂无该明细科目，待专业会计确认
+  payable: "2202"        # 应付账款（贷方，价税合计）
+  expense: "6602.08"     # 兜底费用科目（借方，未命中规则时使用）
+  tax: "2221"            # 进项税额（借方）；科目.xls 中暂无明细科目，待专业会计确认
 
 # 默认输出参数
 defaults:
@@ -14,3 +15,50 @@ defaults:
   settlement: "*"         # 结算方式
   start_voucher_no: 1     # 起始凭证号
   duplicate_policy: "warn" # 重复发票处理：warn=保留并告警，skip=跳过重复，error=保留但报错
+
+# 进项票费用科目映射规则
+# 按顺序匹配，首条命中即生效；全部未命中使用 accounts.expense 兜底
+# 条件字段说明：
+#   item_keywords:   发票项目名称关键词（任一命中即可），如 ["住宿", "酒店"]
+#   seller_keywords: 销售方名称关键词（任一命中即可），如 ["铁路", "航空"]
+#   location:        地域条件 anywhere=不限 / local=同省 / remote=异省
+#                    同省判断：购买方与销售方公司名中的省/市归一到同一省份即视为同省
+#                    （如「湖北XX公司」与「武汉XX公司」同属湖北 → local）
+mapping_rules:
+  default_account: "6602.08"   # 兜底科目：管理费用-其他
+  rules:
+    - id: travel_accommodation
+      description: 住宿/酒店 → 差旅费
+      item_keywords: ["住宿", "酒店", "宾馆", "旅宿"]
+      location: anywhere
+      target_account: "6602.01"
+
+    - id: travel_transport
+      description: 交通客运（火车/机票/客运）→ 差旅费
+      item_keywords: ["火车票", "机票", "客运", "运输服务", "交通费"]
+      location: anywhere
+      target_account: "6602.01"
+
+    - id: remote_dining
+      description: 异地餐饮 → 差旅费（出差期间餐费）
+      item_keywords: ["餐饮", "餐费", "饮食", "饭"]
+      location: remote
+      target_account: "6602.01"
+
+    - id: local_dining
+      description: 本地餐饮 → 招待费（业务招待）
+      item_keywords: ["餐饮", "餐费", "饮食", "饭"]
+      location: local
+      target_account: "6602.04"
+
+    - id: office_supplies
+      description: 办公用品/耗材 → 办公费
+      item_keywords: ["办公", "文具", "耗材", "纸张", "打印"]
+      location: anywhere
+      target_account: "6602.02"
+
+    - id: telecom
+      description: 通讯费 → 电话费
+      item_keywords: ["通讯", "电话", "话费", "流量", "通信"]
+      location: anywhere
+      target_account: "6602.03"

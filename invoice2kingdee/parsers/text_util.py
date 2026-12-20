@@ -50,6 +50,31 @@ def extract_buyer(lines: List[str]) -> Optional[str]:
     return None
 
 
+def extract_seller(lines: List[str]) -> Optional[str]:
+    """从文本行中提取销售方（开票方）名称。
+
+    常见形式："销售方名称：xxx" / "销货单位名称：xxx" / "销售方 xxx"。
+    与购买方对称，兼容 OCR 标签与值分行的场景。
+    """
+    seller_label = r"销\s*售\s*方名称|销\s*货单位名称|销\s*售\s*方|销货单位|SellerName"
+    for line in lines:
+        line = line.strip()
+        m = re.search(rf"(?:{seller_label})\s*[:：]\s*(\S.+)", line)
+        if m:
+            name = m.group(1).strip()
+            name = re.split(r"\s{2,}|统一发票代码|纳税人识别号|统一社会信用代码", name)[0].strip()
+            if name:
+                return name
+    # OCR 分行场景：找到"销售方"标签后取下一非空行
+    for i, line in enumerate(lines):
+        if re.search(rf"销\s*售\s*方|销货单位", line) and not re.search(r"[:：]", line):
+            for j in range(i + 1, min(i + 4, len(lines))):
+                nxt = lines[j].strip()
+                if nxt and not re.search(r"名称|购买方|纳税人识别号", nxt):
+                    return nxt
+    return None
+
+
 def extract_invoice_number(lines: List[str]) -> Optional[str]:
     """提取发票号码：20 位数电发票号或 8 位传统发票号。"""
     text = "\n".join(lines)
@@ -168,6 +193,7 @@ def extract_items(lines: List[str]) -> List[str]:
 def fill_invoice(inv: Invoice, lines: List[str]) -> Invoice:
     """把文本行填入 Invoice，并做完整性检查。"""
     inv.buyer_name = extract_buyer(lines)
+    inv.seller_name = extract_seller(lines)
     inv.invoice_number = extract_invoice_number(lines)
     inv.invoice_date = extract_date(lines)
     amounts = extract_amounts(lines)
@@ -178,6 +204,8 @@ def fill_invoice(inv: Invoice, lines: List[str]) -> Invoice:
 
     if not inv.buyer_name:
         inv.parse_warnings.append("未识别到购买方名称")
+    if not inv.seller_name:
+        inv.parse_warnings.append("未识别到销售方名称")
     if not inv.invoice_number:
         inv.parse_warnings.append("未识别到发票号码")
     if not inv.invoice_date:

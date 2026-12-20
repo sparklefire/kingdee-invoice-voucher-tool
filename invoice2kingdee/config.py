@@ -5,17 +5,20 @@ from typing import Optional
 
 import yaml
 
+from .matcher import AccountMatcher, MappingConfig, MappingRule
+
 
 @dataclass
 class AccountsConfig:
-    receivable: str = "1122"   # 应收账款（借方）
-    revenue: str = "6001"      # 主营业务收入（贷方）
-    tax: str = "2221.17"       # 销项税额（贷方）
+    payable: str = "2202"      # 应付账款（贷方，进项票）
+    expense: str = "6602.08"   # 兜底费用科目（借方，未命中规则时）
+    tax: str = "2221"          # 进项税额（借方）
 
 
 @dataclass
 class ToolConfig:
     accounts: AccountsConfig = field(default_factory=AccountsConfig)
+    mapping: MappingConfig = field(default_factory=MappingConfig)
     voucher_word: str = "记"       # 凭证字
     currency_code: str = "RMB"     # 币别代码
     currency_name: str = "人民币"   # 币别名称
@@ -35,12 +38,29 @@ class ToolConfig:
             data = yaml.safe_load(f) or {}
         acc = data.get("accounts", {}) or {}
         defaults = data.get("defaults", {}) or {}
+        mapping_data = data.get("mapping_rules", {}) or {}
+        rules = [
+            MappingRule(
+                id=str(r.get("id", "")),
+                description=str(r.get("description", "")),
+                item_keywords=[str(k) for k in (r.get("item_keywords") or [])],
+                seller_keywords=[str(k) for k in (r.get("seller_keywords") or [])],
+                location=str(r.get("location", "anywhere")).lower(),
+                target_account=str(r.get("target_account", "")),
+            )
+            for r in (mapping_data.get("rules") or [])
+        ]
+        mapping = MappingConfig(
+            rules=rules,
+            default_account=str(mapping_data.get("default_account", "")),
+        )
         return ToolConfig(
             accounts=AccountsConfig(
-                receivable=str(acc.get("receivable", "1122")),
-                revenue=str(acc.get("revenue", "6001")),
-                tax=str(acc.get("tax", "2221.17")),
+                payable=str(acc.get("payable", "2202")),
+                expense=str(acc.get("expense", "6602.08")),
+                tax=str(acc.get("tax", "2221")),
             ),
+            mapping=mapping,
             voucher_word=str(defaults.get("voucher_word", "记")),
             currency_code=str(defaults.get("currency_code", "RMB")),
             currency_name=str(defaults.get("currency_name", "人民币")),

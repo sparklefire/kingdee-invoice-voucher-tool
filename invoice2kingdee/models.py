@@ -8,11 +8,12 @@ class Invoice:
     """一张发票的识别结果。"""
     source_file: str                      # 来源文件名
     buyer_name: Optional[str] = None      # 购买方名称
+    seller_name: Optional[str] = None     # 销售方（开票方）名称
     invoice_date: Optional[str] = None    # 开票日期 YYYY-MM-DD
     invoice_number: Optional[str] = None  # 发票号码
-    amount: Optional[float] = None        # 不含税金额（主营业务收入）
-    tax: Optional[float] = None           # 税额（销项税额）
-    total: Optional[float] = None         # 价税合计（应收账款）
+    amount: Optional[float] = None        # 不含税金额（进项：计入费用/资产）
+    tax: Optional[float] = None           # 税额（进项税额）
+    total: Optional[float] = None         # 价税合计（贷：应付账款）
     items: List[str] = field(default_factory=list)  # 发票项目名称
     invoice_type: str = ""                # 发票类型描述（如：数电发票（增值税专用发票））
     parse_warnings: List[str] = field(default_factory=list)  # 解析告警

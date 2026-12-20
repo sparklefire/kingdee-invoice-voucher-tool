@@ -1,6 +1,7 @@
 import os
 from invoice2kingdee.chart import ChartOfAccounts
 from invoice2kingdee.config import ToolConfig, AccountsConfig
+from invoice2kingdee.matcher import MappingConfig, MappingRule
 from invoice2kingdee.generator import (
     build_voucher_rows, validate_voucher, group_by_buyer,
     write_buyer_workbook, generate, write_validation_report, deduplicate_invoices, COLUMNS,
@@ -10,32 +11,42 @@ from invoice2kingdee.models import Invoice
 
 
 def make_invoice(buyer="测试公司A", no="001", amount=100.0, tax=6.0, total=106.0,
-                 date="2026-12-01", src="a.xml"):
+                 date="2026-12-01", src="a.xml", seller="测试供应商B",
+                 items=None):
     return Invoice(
-        source_file=src, buyer_name=buyer, invoice_date=date,
+        source_file=src, buyer_name=buyer, seller_name=seller, invoice_date=date,
         invoice_number=no, amount=amount, tax=tax, total=total,
-        items=["服务费"],
+        items=items or ["服务费"],
     )
 
 
 def make_cfg():
-    # 用真实科目表中存在的科目：1122 应收、6001 收入；税额科目用 2221（应交税费）
-    return ToolConfig(accounts=AccountsConfig(receivable="1122", revenue="6001", tax="2221"))
+    # 进项票科目：借 费用(6602.01差旅) + 借 进项税额(2221)，贷 应付账款(2202)
+    cfg = ToolConfig(
+        accounts=AccountsConfig(payable="2202", expense="6602.08", tax="2221"),
+    )
+    cfg.mapping = MappingConfig(
+        rules=[
+            MappingRule(id="default", item_keywords=[], target_account="6602.01"),
+        ],
+        default_account="6602.01",
+    )
+    return cfg
 
 
 def test_build_voucher_rows_direction():
     chart = ChartOfAccounts.load("科目.xls")
     rows = build_voucher_rows(make_invoice(), 1, chart, make_cfg())
     assert len(rows) == 3
-    # 借方应收账款
-    assert rows[0]["科目代码"] == "1122"
-    assert rows[0]["借方"] == 106.0 and rows[0]["贷方"] == 0
-    # 贷方收入
-    assert rows[1]["科目代码"] == "6001"
-    assert rows[1]["借方"] == 0 and rows[1]["贷方"] == 100.0
-    # 贷方税额
-    assert rows[2]["科目代码"] == "2221"
-    assert rows[2]["借方"] == 0 and rows[2]["贷方"] == 6.0
+    # 借方费用科目（不含税金额）
+    assert rows[0]["科目代码"] == "6602.01"
+    assert rows[0]["借方"] == 100.0 and rows[0]["贷方"] == 0
+    # 借方进项税额
+    assert rows[1]["科目代码"] == "2221"
+    assert rows[1]["借方"] == 6.0 and rows[1]["贷方"] == 0
+    # 贷方应付账款（价税合计）
+    assert rows[2]["科目代码"] == "2202"
+    assert rows[2]["借方"] == 0 and rows[2]["贷方"] == 106.0
     # 列与模板一致
     assert list(rows[0].keys()) == COLUMNS
 

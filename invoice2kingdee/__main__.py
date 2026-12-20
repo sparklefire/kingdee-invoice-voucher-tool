@@ -57,12 +57,19 @@ def main(argv=None) -> int:
         print(f"错误: {e}", file=sys.stderr)
         return 2
 
-    # 科目映射校验
-    acct_errors = chart.validate_accounts({
-        "应收账款": cfg.accounts.receivable,
-        "主营业务收入": cfg.accounts.revenue,
-        "销项税额": cfg.accounts.tax,
-    })
+    # 科目映射校验（进项票：应付账款、进项税额、兜底费用科目）
+    acct_codes = {
+        "应付账款": cfg.accounts.payable,
+        "进项税额": cfg.accounts.tax,
+        "兜底费用科目": cfg.accounts.expense,
+    }
+    # 映射规则中引用的目标科目也需存在
+    for rule in cfg.mapping.rules:
+        if rule.target_account:
+            acct_codes[f"规则[{rule.id}]目标科目"] = rule.target_account
+    if cfg.mapping.default_account:
+        acct_codes["兜底科目(映射)"] = cfg.mapping.default_account
+    acct_errors = chart.validate_accounts(acct_codes)
     if acct_errors:
         for e in acct_errors:
             print(f"错误: {e}", file=sys.stderr)

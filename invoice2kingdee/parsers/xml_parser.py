@@ -17,6 +17,10 @@ FIELD_MAP = {
     "买方名称": "buyer_name",
     "BuyerName": "buyer_name",
     "BuyerNameRegister": "buyer_name",
+    "销售方名称": "seller_name",
+    "销货单位名称": "seller_name",
+    "卖方名称": "seller_name",
+    "SellerName": "seller_name",
     "开票日期": "invoice_date",
     "IssueDate": "invoice_date",
     "发票号码": "invoice_number",
@@ -93,6 +97,8 @@ def _score_root(root) -> Invoice:
             key = FIELD_MAP.get(name_val)
             if key == "buyer_name" and not inv.buyer_name:
                 inv.buyer_name = value
+            elif key == "seller_name" and not inv.seller_name:
+                inv.seller_name = value
             elif key == "invoice_date" and not inv.invoice_date:
                 inv.invoice_date = _parse_date(value)
             elif key == "invoice_number" and not inv.invoice_number:
@@ -117,6 +123,8 @@ def _score_root(root) -> Invoice:
         key = FIELD_MAP.get(local)
         if key == "buyer_name" and not inv.buyer_name:
             inv.buyer_name = text
+        elif key == "seller_name" and not inv.seller_name:
+            inv.seller_name = text
         elif key == "invoice_date" and not inv.invoice_date:
             inv.invoice_date = _parse_date(text)
         elif key == "invoice_number" and not inv.invoice_number:
@@ -139,6 +147,8 @@ def _score_root(root) -> Invoice:
 
     if not inv.buyer_name:
         inv.parse_warnings.append("XML 中未找到购买方名称")
+    if not inv.seller_name:
+        inv.parse_warnings.append("XML 中未找到销售方名称")
     if inv.total is None and inv.amount is not None and inv.tax is not None:
         inv.total = round(inv.amount + inv.tax, 2)
         inv.parse_warnings.append("价税合计缺失，按 金额+税额 推算")
