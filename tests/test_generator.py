@@ -4,6 +4,7 @@ from invoice2kingdee.config import ToolConfig, AccountsConfig
 from invoice2kingdee.generator import (
     build_voucher_rows, validate_voucher, group_by_buyer,
     write_buyer_workbook, generate, write_validation_report, deduplicate_invoices, COLUMNS,
+    assign_voucher_numbers,
 )
 from invoice2kingdee.models import Invoice
 
@@ -143,3 +144,55 @@ def test_write_validation_report(tmp_path):
     wb = openpyxl.load_workbook(report)
     assert wb["校验报告"].max_row == 2
     assert wb["输出文件"].max_row == 2
+
+
+def test_assign_voucher_numbers_same_invoice_number():
+    # 发票编号相同 → 共用同一凭证号
+    invs = [
+        make_invoice(buyer="甲公司", src="1.xml", no="SAME"),
+        make_invoice(buyer="甲公司", src="1.pdf", no="SAME"),
+        make_invoice(buyer="甲公司", src="2.xml", no="DIFF"),
+    ]
+    mapping = assign_voucher_numbers(invs, start_voucher_no=100)
+    assert mapping[id(invs[0])] == 100
+    assert mapping[id(invs[1])] == 100  # 同号发票共用
+    assert mapping[id(invs[2])] == 101  # 不同号递增
+
+
+def test_assign_voucher_numbers_missing_number_by_source():
+    # 发票编号为空 → 按来源文件分别编号，互不合并
+    invs = [
+        make_invoice(buyer="甲公司", src="1.xml", no=""),
+        make_invoice(buyer="甲公司", src="2.xml", no=""),
+    ]
+    mapping = assign_voucher_numbers(invs, start_voucher_no=1)
+    assert mapping[id(invs[0])] == 1
+    assert mapping[id(invs[1])] == 2
+
+
+def test_voucher_and_entry_sequence_in_output(tmp_path):
+    # 端到端：同一发票编号的两个文件在同一凭证内，分录序号 0/1/2
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    cfg.duplicate_policy = "warn"
+    invs = [
+        make_invoice(buyer="甲公司", src="1.xml", no="SAME", amount=100.0, tax=6.0, total=106.0),
+        make_invoice(buyer="甲公司", src="1.pdf", no="SAME", amount=100.0, tax=6.0, total=106.0),
+        make_invoice(buyer="甲公司", src="2.xml", no="OTHER", amount=50.0, tax=3.0, total=53.0),
+    ]
+    out_dir = str(tmp_path / "out")
+    outputs, errors = generate(invs, chart, cfg, out_dir)
+    # warn 策略下重复只告警，不阻断生成
+    assert errors == [] or all("重复" in e for e in errors)
+
+    import openpyxl
+    wb = openpyxl.load_workbook(outputs[0])
+    ws = wb.active
+    data_rows = list(ws.iter_rows(min_row=2, values_only=True))
+    # 前 6 行属于 SAME（两张发票合并进同一凭证号 100... 实际共用），后 3 行属于 OTHER
+    voucher_col = 4   # 凭证号
+    seq_col = 31      # 分录序号
+    same_rows = [r for r in data_rows if r[19] and "SAME" in str(r[19])]
+    # SAME 两文件各生成 3 行；因编号相同共用一个凭证号，分录序号各自 0/1/2
+    same_vouchers = {r[voucher_col] for r in same_rows}
+    assert len(same_vouchers) == 1

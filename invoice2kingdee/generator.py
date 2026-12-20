@@ -40,7 +40,11 @@ def _safe_filename(name: str) -> str:
 
 def build_voucher_rows(inv: Invoice, voucher_no: int, chart: ChartOfAccounts,
                        cfg: ToolConfig) -> List[Dict]:
-    """为一张发票生成三行分录数据（未写入 Excel 前的中间结构）。"""
+    """为一张发票生成三行分录数据（未写入 Excel 前的中间结构）。
+
+    分录序号在单张发票内从 0 开始连续编号。凭证号由调用方统一分配，
+    同一发票编号的多个文件应传入相同凭证号。
+    """
     date = inv.invoice_date or dt.date.today().isoformat()
     year, month = int(date[:4]), int(date[5:7])
     summary = inv.summary()
@@ -128,6 +132,33 @@ def group_by_buyer(invoices: List[Invoice]) -> Dict[str, List[Invoice]]:
     return groups
 
 
+def assign_voucher_numbers(invoices: List[Invoice], start_voucher_no: int) -> Dict[str, int]:
+    """按发票编号分配凭证号。
+
+    同一购买方文件内，发票编号相同的分录共用一个凭证号；发票编号为空时，
+    按来源文件单独编号，避免无法确认是否为同一发票的文件被错误合并。
+    """
+    voucher_by_number: Dict[str, int] = {}
+    voucher_by_source: Dict[str, int] = {}
+    next_voucher_no = start_voucher_no
+    for inv in invoices:
+        if inv.invoice_number:
+            key = ("invoice", inv.invoice_number)
+            table = voucher_by_number
+        else:
+            key = ("source", inv.source_file)
+            table = voucher_by_source
+        if key not in table:
+            table[key] = next_voucher_no
+            next_voucher_no += 1
+    return {
+        id(inv): voucher_by_number.get(("invoice", inv.invoice_number))
+        if inv.invoice_number
+        else voucher_by_source.get(("source", inv.source_file))
+        for inv in invoices
+    }
+
+
 def deduplicate_invoices(invoices: List[Invoice], policy: str = "warn") -> Tuple[List[Invoice], List[str]]:
     """按购买方和发票号码检查重复。
 
@@ -164,8 +195,9 @@ def write_buyer_workbook(buyer: str, invoices: List[Invoice], chart: ChartOfAcco
     ws.title = "KIS旗舰版"
     ws.append(COLUMNS)
 
-    voucher_no = cfg.start_voucher_no
+    voucher_by_invoice = assign_voucher_numbers(invoices, cfg.start_voucher_no)
     for inv in invoices:
+        voucher_no = voucher_by_invoice[id(inv)]
         try:
             rows = build_voucher_rows(inv, voucher_no, chart, cfg)
         except ValidationError as e:
@@ -174,7 +206,6 @@ def write_buyer_workbook(buyer: str, invoices: List[Invoice], chart: ChartOfAcco
         errors.extend(validate_voucher(rows, inv))
         for row in rows:
             ws.append([row[c] for c in COLUMNS])
-        voucher_no += 1
 
     out_path = Path(out_dir) / f"{_safe_filename(buyer)}.xlsx"
     out_path.parent.mkdir(parents=True, exist_ok=True)
