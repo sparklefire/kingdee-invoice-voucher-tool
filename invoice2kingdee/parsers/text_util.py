@@ -105,22 +105,27 @@ def extract_amounts(lines: List[str]) -> dict:
     text = "\n".join(lines)
 
     # 价税合计小写
-    m = re.search(r"价税合计[^¥￥\d]*[¥￥]?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2}))", text)
+    m = re.search(r"价税合计[^¥￥Y\d]*(?:[¥￥Y]\s*)?(\d{1,3}(?:,\d{3})*(?:\.\s*\d{1,2})|\d+(?:\.\s*\d{1,2})?)", text)
     if m:
-        result["total"] = parse_amount(m.group(1))
-
-    # 合计行：合计 ¥amount ¥tax
-    m = re.search(r"合\s*计\s*[¥￥]?\s*([\d,\.]+)\s*[¥￥]?\s*([\d,\.]+)", text)
-    if m:
-        result["amount"] = parse_amount(m.group(1))
-        result["tax"] = parse_amount(m.group(2))
+        result["total"] = parse_amount(re.sub(r"\.\s+", ".", m.group(1)))
 
     # OCR 场景：金额小数点前后混入空格，如 "¥276906. 38" 或 "¥ 8307.19"
-    if result["tax"] is None or result["amount"] is None:
-        m = re.search(r"合\s*计\s*[¥￥]?\s*([\d,]+)\.?\s*([\d]{1,2})\s*[¥￥]?\s*([\d,]+)\.?\s*([\d]{1,2})", text)
+    m = re.search(
+        r"合\s*计\s*(?:[¥￥Y]\s*)?(\d[\d,]*)(?:\.\s*(\d{1,2}))?\s*(?:[¥￥Y]\s*)?(\d[\d,]*)(?:\.\s*(\d{1,2}))?",
+        text,
+    )
+    if m:
+        amount_part = m.group(1) + ("." + m.group(2) if m.group(2) else "")
+        tax_part = m.group(3) + ("." + m.group(4) if m.group(4) else "")
+        result["amount"] = parse_amount(amount_part)
+        result["tax"] = parse_amount(tax_part)
+
+    # 普通合计行：合计 ¥amount ¥tax
+    if result["amount"] is None or result["tax"] is None:
+        m = re.search(r"合\s*计\s*[¥￥]?\s*([\d,\.]+)\s*[¥￥]?\s*([\d,\.]+)", text)
         if m:
-            result["amount"] = parse_amount(m.group(1) + "." + m.group(2))
-            result["tax"] = parse_amount(m.group(3) + "." + m.group(4))
+            result["amount"] = parse_amount(m.group(1))
+            result["tax"] = parse_amount(m.group(2))
 
     # 兼容："金额合计" / "不含税金额" / "税率" 等分列形式
     if result["amount"] is None:
