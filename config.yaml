@@ -1,0 +1,15 @@
+# 科目映射：三类凭证分录使用的科目代码
+# 科目代码必须存在于科目资料（科目.xls 或客户账套导出的科目表）中
+accounts:
+  receivable: "1122"      # 应收账款（借方）
+  revenue: "6001"         # 主营业务收入（贷方）
+  tax: "2221.17"          # 销项税额（贷方）；科目.xls 中暂无该明细科目，待专业会计确认
+
+# 默认输出参数
+defaults:
+  voucher_word: "记"      # 凭证字
+  currency_code: "RMB"    # 币别代码
+  currency_name: "人民币"  # 币别名称
+  maker: "Manager"        # 制单人
+  settlement: "*"         # 结算方式
+  start_voucher_no: 1     # 起始凭证号
