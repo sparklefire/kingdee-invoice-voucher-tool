@@ -39,6 +39,13 @@ class ToolConfig:
         acc = data.get("accounts", {}) or {}
         defaults = data.get("defaults", {}) or {}
         mapping_data = data.get("mapping_rules", {}) or {}
+        account_default = str(acc.get("expense", "6602.08")).strip()
+        mapping_default = str(mapping_data.get("default_account", "")).strip()
+        if mapping_default and account_default and mapping_default != account_default:
+            raise ValueError(
+                "配置冲突：accounts.expense 与 mapping_rules.default_account "
+                f"不一致（{account_default} != {mapping_default}），请统一兜底费用科目"
+            )
         rules = [
             MappingRule(
                 id=str(r.get("id", "")),
@@ -52,12 +59,12 @@ class ToolConfig:
         ]
         mapping = MappingConfig(
             rules=rules,
-            default_account=str(mapping_data.get("default_account", "")),
+            default_account=mapping_default or account_default,
         )
         return ToolConfig(
             accounts=AccountsConfig(
                 payable=str(acc.get("payable", "2202")),
-                expense=str(acc.get("expense", "6602.08")),
+                expense=account_default,
                 tax=str(acc.get("tax", "2221")),
             ),
             mapping=mapping,

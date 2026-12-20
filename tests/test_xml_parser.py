@@ -104,3 +104,41 @@ def test_parse_extracts_items(tmp_path):
     f = _write(tmp_path, "e.xml", xml_content)
     inv = xml_parser.parse(f)
     assert any("版权使用费" in it for it in inv.items)
+
+
+def test_parse_nested_item_name_does_not_pollute_fields(tmp_path):
+    """项目名称嵌套在 GoodsName 中时，不得被当作通用字段名。"""
+    xml_content = """<?xml version="1.0" encoding="UTF-8"?>
+<EInvoice>
+  <InvoiceItemBase>
+    <GoodsName><项目名称>*餐饮服务*餐费</项目名称></GoodsName>
+  </InvoiceItemBase>
+  <Item><Name>购买方名称</Name><Value>成都公司</Value></Item>
+  <Item><Name>销售方名称</Name><Value>武汉公司</Value></Item>
+</EInvoice>
+"""
+    inv = xml_parser.parse(_write(tmp_path, "nested.xml", xml_content))
+    assert inv.buyer_name == "成都公司"
+    assert inv.seller_name == "武汉公司"
+    assert inv.items == ["*餐饮服务*餐费"]
+
+
+def test_ofd_parse_sets_source_file(tmp_path):
+    """OFD 解析成功时必须回填来源文件名，否则重复告警与校验报告无法定位来源。"""
+    import zipfile
+    from invoice2kingdee.parsers import ofd_parser
+
+    inner = """<?xml version="1.0" encoding="UTF-8"?>
+<EInvoice>
+  <Item><Name>购买方名称</Name><Value>成都公司</Value></Item>
+  <Item><Name>销售方名称</Name><Value>武汉公司</Value></Item>
+  <Item><Name>发票号码</Name><Value>12345678</Value></Item>
+</EInvoice>
+"""
+    ofd_path = tmp_path / "inv.ofd"
+    with zipfile.ZipFile(str(ofd_path), "w") as zf:
+        zf.writestr("Doc_0/attachment.xml", inner)
+
+    inv = ofd_parser.parse(ofd_path)
+    assert inv.source_file == "inv.ofd"
+    assert inv.buyer_name == "成都公司"

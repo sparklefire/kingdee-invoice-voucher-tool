@@ -95,8 +95,9 @@ def test_generate_end_to_end(tmp_path):
         make_invoice(buyer="乙公司", src="3.xml", no="N3", amount=50.0, tax=3.0, total=53.0),
     ]
     out_dir = str(tmp_path / "out")
-    outputs, errors = generate(invs, chart, cfg, out_dir)
+    outputs, errors, duplicate_warnings = generate(invs, chart, cfg, out_dir)
     assert errors == []
+    assert duplicate_warnings == []
     assert len(outputs) == 2
     names = sorted(os.path.basename(p) for p in outputs)
     assert names == sorted(["甲公司.xlsx", "乙公司.xlsx"])
@@ -122,11 +123,17 @@ def test_deduplicate_same_invoice_number(tmp_path):
         make_invoice(buyer="甲公司", src="2.xml", no="DIFF"),
     ]
     kept, dups = deduplicate_invoices(invs, policy="warn")
-    assert len(kept) == 3
+    assert len(kept) == 2
     assert len(dups) == 1
     assert "重复" in dups[0]
+    assert kept[0].source_file == "1.xml"
+    assert kept[1].source_file == "2.xml"
 
     kept, dups = deduplicate_invoices(invs, policy="skip")
+    assert len(kept) == 2
+    assert len(dups) == 1
+
+    kept, dups = deduplicate_invoices(invs, policy="error")
     assert len(kept) == 2
     assert len(dups) == 1
 
@@ -147,8 +154,10 @@ def test_write_validation_report(tmp_path):
     inv = make_invoice(buyer="甲公司", src="1.xml", no="N1")
     inv.parse_warnings.append("测试告警")
     out_dir = str(tmp_path / "out")
-    outputs, errors = generate([inv], chart, cfg, out_dir)
-    report = write_validation_report([inv], outputs, errors, out_dir)
+    outputs, errors, duplicate_warnings = generate([inv], chart, cfg, out_dir)
+    report = write_validation_report(
+        [inv], outputs, errors, out_dir, duplicate_warnings
+    )
     assert report.endswith("校验报告.xlsx")
 
     import openpyxl
@@ -182,7 +191,7 @@ def test_assign_voucher_numbers_missing_number_by_source():
 
 
 def test_voucher_and_entry_sequence_in_output(tmp_path):
-    # 端到端：同一发票编号的两个文件在同一凭证内，分录序号 0/1/2
+    # 端到端：重复文件只生成首张凭证，分录序号保持 0/1/2，不重复写入。
     chart = ChartOfAccounts.load("科目.xls")
     cfg = make_cfg()
     cfg.duplicate_policy = "warn"
@@ -192,18 +201,38 @@ def test_voucher_and_entry_sequence_in_output(tmp_path):
         make_invoice(buyer="甲公司", src="2.xml", no="OTHER", amount=50.0, tax=3.0, total=53.0),
     ]
     out_dir = str(tmp_path / "out")
-    outputs, errors = generate(invs, chart, cfg, out_dir)
+    outputs, errors, duplicate_warnings = generate(invs, chart, cfg, out_dir)
     # warn 策略下重复只告警，不阻断生成
-    assert errors == [] or all("重复" in e for e in errors)
+    assert errors == []
+    assert duplicate_warnings
+    assert all("重复" in message for message in duplicate_warnings)
 
     import openpyxl
     wb = openpyxl.load_workbook(outputs[0])
     ws = wb.active
     data_rows = list(ws.iter_rows(min_row=2, values_only=True))
-    # 前 6 行属于 SAME（两张发票合并进同一凭证号 100... 实际共用），后 3 行属于 OTHER
+    # 前 3 行属于 SAME，后 3 行属于 OTHER；SAME 的重复文件只保留一条凭证。
     voucher_col = 4   # 凭证号
     seq_col = 31      # 分录序号
     same_rows = [r for r in data_rows if r[19] and "SAME" in str(r[19])]
-    # SAME 两文件各生成 3 行；因编号相同共用一个凭证号，分录序号各自 0/1/2
+    assert len(same_rows) == 3
+    assert [r[seq_col] for r in same_rows] == [0, 1, 2]
     same_vouchers = {r[voucher_col] for r in same_rows}
     assert len(same_vouchers) == 1
+    assert duplicate_warnings
+    assert all("重复" in message for message in duplicate_warnings)
+
+
+def test_duplicate_error_policy_returns_errors(tmp_path):
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    cfg.duplicate_policy = "error"
+    invs = [
+        make_invoice(buyer="甲公司", src="1.xml", no="SAME"),
+        make_invoice(buyer="甲公司", src="1.pdf", no="SAME"),
+    ]
+    out_dir = str(tmp_path / "out")
+    outputs, errors, duplicate_warnings = generate(invs, chart, cfg, out_dir)
+    assert duplicate_warnings
+    assert errors == duplicate_warnings
+    assert all("重复" in message for message in errors)

@@ -3,7 +3,7 @@
 # 进项票分录：借 费用科目 + 借 进项税额，贷 应付账款
 accounts:
   payable: "2202"        # 应付账款（贷方，价税合计）
-  expense: "6602.08"     # 兜底费用科目（借方，未命中规则时使用）
+  expense: "6602.08"     # 兜底费用科目（兼容字段）；以 mapping_rules.default_account 为准，两者同时配置时必须一致
   tax: "2221"            # 进项税额（借方）；科目.xls 中暂无明细科目，待专业会计确认
 
 # 默认输出参数
@@ -14,10 +14,15 @@ defaults:
   maker: "Manager"        # 制单人
   settlement: "*"         # 结算方式
   start_voucher_no: 1     # 起始凭证号
-  duplicate_policy: "warn" # 重复发票处理：warn=保留并告警，skip=跳过重复，error=保留但报错
+  duplicate_policy: "warn" # 重复发票处理，三种策略都只将首张重复发票写入凭证：
+                           #   warn=首张入账，重复文件输出告警（校验报告「重复告警」工作表）
+                           #   skip=首张入账，重复文件不提示
+                           #   error=首张入账，重复文件同时作为校验错误返回并以非零退出码结束
 
 # 进项票费用科目映射规则
-# 按顺序匹配，首条命中即生效；全部未命中使用 accounts.expense 兜底
+# 按顺序匹配，首条命中即生效；全部未命中使用 default_account 兜底
+# default_account 是兜底科目的主字段；accounts.expense 仅为兼容保留，
+# 两者同时配置且不一致时程序会报错，避免兜底科目出现歧义
 # 条件字段说明：
 #   item_keywords:   发票项目名称关键词（任一命中即可），如 ["住宿", "酒店"]
 #   seller_keywords: 销售方名称关键词（任一命中即可），如 ["铁路", "航空"]

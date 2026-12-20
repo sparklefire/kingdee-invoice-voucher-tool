@@ -59,7 +59,8 @@ def parse(path: Path) -> Invoice:
     if best is None:
         inv.parse_warnings.append("OFD 内未找到可解析的发票 XML")
         return best_or_empty(path, inv)
-    return best
+    # _score_root 不感知来源文件，需回填文件名，否则重复告警与校验报告无法定位 OFD 来源
+    return best_or_empty(path, best)
 
 
 def best_or_empty(path: Path, inv: Invoice) -> Invoice:

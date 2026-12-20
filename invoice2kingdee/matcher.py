@@ -56,16 +56,20 @@ _ALL_REGIONS_SORTED = sorted(_REGION_TO_PROVINCE.keys(), key=len, reverse=True)
 def extract_region(name: Optional[str]) -> Optional[str]:
     """从公司名称中提取地域标识（省份或城市名）。
 
-    中国公司名多以「省/市名」开头（如"湖北XX有限公司""武汉XX公司"）。
-    在名称前部匹配已知省/市列表，返回第一个命中的地域标识。
+    扫描完整公司名，优先返回名称中出现位置最靠前的地域标识；同一位置
+    优先返回更长的地名，减少短词误匹配。例如「中国石化销售股份有限公司
+    湖北武汉分公司」仍可识别湖北，「湖北武汉某公司」优先识别湖北。
     无法识别时返回 None。
     """
     if not name:
         return None
-    head = name[:8]  # 地域标识几乎总在开头
+    matches = []
     for region in _ALL_REGIONS_SORTED:
-        if region in head:
-            return region
+        position = name.find(region)
+        if position >= 0:
+            matches.append((position, -len(region), region))
+    if matches:
+        return min(matches)[2]
     return None
 
 

@@ -19,6 +19,28 @@ def test_extract_buyer():
     assert text_util.extract_buyer(SAMPLE_LINES) == "成都蛮又多信息科技有限公司"
 
 
+def test_extract_buyer_does_not_match_seller_name():
+    lines = [
+        "销售方名称：武汉甲服务有限公司",
+        "购买方名称：成都乙公司",
+    ]
+    assert text_util.extract_buyer(lines) == "成都乙公司"
+    assert text_util.extract_seller(lines) == "武汉甲服务有限公司"
+
+
+def test_extract_seller_before_buyer_does_not_pollute_fields():
+    lines = [
+        "销售方",
+        "武汉甲服务有限公司",
+        "购买方",
+        "成都乙公司",
+    ]
+    inv = Invoice(source_file="ocr-like.txt")
+    text_util.fill_invoice(inv, lines)
+    assert inv.buyer_name == "成都乙公司"
+    assert inv.seller_name == "武汉甲服务有限公司"
+
+
 def test_extract_invoice_number():
     assert text_util.extract_invoice_number(SAMPLE_LINES) == "26422000004319828836"
 

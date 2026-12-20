@@ -27,25 +27,31 @@ def normalize_date(s: str) -> Optional[str]:
 
 def extract_buyer(lines: List[str]) -> Optional[str]:
     """从文本行中提取购买方名称。"""
+    seller_label = r"销\s*售\s*方名称|销\s*货单位名称|销\s*售\s*方|销货单位|SellerName"
+    buyer_label = r"购\s*买\s*方名称|购\s*买\s*方|BuyerName"
     for line in lines:
         line = line.strip()
+        if re.search(seller_label, line):
+            continue
         # 常见形式："购买方名称：xxx" / "名称：xxx" / "购 买 方 xxx"
-        m = re.search(r"(?:购买方名称|购买方|名\s*称|BuyerName)\s*[:：]\s*(\S.+)", line)
+        m = re.search(rf"(?:{buyer_label}|名\s*称)\s*[:：]\s*(\S.+)", line)
         if m:
             name = m.group(1).strip()
             # 去掉行尾的纳税人识别号等粘连内容
             name = re.split(r"\s{2,}|统一发票代码|纳税人识别号|统一社会信用代码", name)[0].strip()
             if name:
                 return name
-        # OCR 场景：标签与值可能分行
-        if re.search(r"购\s*买\s*方|购买方名称", line):
-            continue
-    # OCR 分行场景：找到"购买方"标签后取下一非空行
+    # OCR 分行场景：找到购买方标签后取下一非空行，避免落入销售方名称。
     for i, line in enumerate(lines):
-        if re.search(r"购\s*买\s*方", line) and not re.search(r"[:：]", line):
+        line = line.strip()
+        if (re.search(buyer_label, line)
+                and not re.search(seller_label, line)
+                and not re.search(r"[:：]", line)):
             for j in range(i + 1, min(i + 4, len(lines))):
                 nxt = lines[j].strip()
-                if nxt and not re.search(r"名称|销售方|纳税人识别号", nxt):
+                if nxt and not re.search(
+                    r"名称\s*[:：]|销售方|销货单位|纳税人识别号", nxt
+                ):
                     return nxt
     return None
 
@@ -65,12 +71,17 @@ def extract_seller(lines: List[str]) -> Optional[str]:
             name = re.split(r"\s{2,}|统一发票代码|纳税人识别号|统一社会信用代码", name)[0].strip()
             if name:
                 return name
-    # OCR 分行场景：找到"销售方"标签后取下一非空行
+    # OCR 分行场景：找到销售方标签后取下一非空行，避免落入购买方名称。
     for i, line in enumerate(lines):
-        if re.search(rf"销\s*售\s*方|销货单位", line) and not re.search(r"[:：]", line):
+        line = line.strip()
+        if (re.search(rf"销\s*售\s*方|销货单位", line)
+                and not re.search(r"购\s*买\s*方|购买方", line)
+                and not re.search(r"[:：]", line)):
             for j in range(i + 1, min(i + 4, len(lines))):
                 nxt = lines[j].strip()
-                if nxt and not re.search(r"名称|购买方|纳税人识别号", nxt):
+                if nxt and not re.search(
+                    r"名称\s*[:：]|购买方|购\s*买\s*方|纳税人识别号", nxt
+                ):
                     return nxt
     return None
 

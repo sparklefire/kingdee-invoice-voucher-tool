@@ -10,6 +10,8 @@ def test_extract_region():
     assert extract_region("武汉浙三爷文化创意有限公司") == "武汉"
     assert extract_region("成都蛮又多信息科技有限公司") == "成都"
     assert extract_region("北京XX公司") == "北京"
+    assert extract_region("中国石化销售股份有限公司湖北武汉分公司") == "湖北"
+    assert extract_region("湖北武汉某服务有限公司") == "湖北"
     assert extract_region(None) is None
     assert extract_region("无地域公司") is None
 
@@ -25,6 +27,11 @@ def test_to_province():
 def test_is_same_location_province_city():
     # 省名 vs 同省下城市 → 同省
     assert is_same_location("湖北华中和科技有限公司", "武汉浙三爷文化创意有限公司") is True
+    assert is_same_location(
+        "中国石化销售股份有限公司湖北武汉分公司",
+        "中国铁路武汉局集团有限公司",
+    ) is True
+    assert is_same_location("湖北武汉某服务有限公司", "武汉甲公司") is True
     # 城市 vs 同省另一城市 → 同省
     assert is_same_location("深圳XX公司", "广州XX公司") is True
     # 不同省 → 异省

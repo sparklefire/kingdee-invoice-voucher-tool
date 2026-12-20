@@ -82,7 +82,7 @@ def _score_root(root) -> Invoice:
     # 字段常以 <InvoiceItemBase><Name>购买方名称</Name><Value>xxx</Value> 形式出现
     for item in root.iter():
         tag = etree.QName(item).localname if isinstance(item.tag, str) else ""
-        if tag in ("Name", "name") or tag.endswith("Name"):
+        if tag in ("Name", "name"):
             name_val = _text(item)
             if not name_val:
                 continue

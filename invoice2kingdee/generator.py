@@ -9,7 +9,7 @@
 import datetime as dt
 import re
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from openpyxl import Workbook
 from openpyxl.styles import Font
@@ -172,8 +172,11 @@ def assign_voucher_numbers(invoices: List[Invoice], start_voucher_no: int) -> Di
 def deduplicate_invoices(invoices: List[Invoice], policy: str = "warn") -> Tuple[List[Invoice], List[str]]:
     """按购买方和发票号码检查重复。
 
-    默认 policy=warn：全部保留，只返回告警；policy=skip：保留首张，跳过后续重复；
-    policy=error：全部保留，但返回错误，由 CLI 以非零退出码提示人工处理。
+    默认 policy=warn：凭证只使用首张重复发票，同时返回告警；policy=skip：
+    凭证只使用首张重复发票且不返回错误；policy=error：凭证只使用首张重复发票，
+    同时返回错误，由 CLI 以非零退出码提示人工处理。
+
+    无论 warn 还是 error，校验报告仍保留全部原始输入文件，避免重复文件被静默忽略。
     """
     if policy not in {"warn", "skip", "error"}:
         raise ValueError(f"不支持的重复发票策略: {policy}")
@@ -189,8 +192,7 @@ def deduplicate_invoices(invoices: List[Invoice], policy: str = "warn") -> Tuple
                 f"（购买方={buyer}，发票号码={inv.invoice_number or '未识别'}）"
             )
             duplicates.append(message)
-            if policy == "skip":
-                continue
+            continue
         seen[key] = inv
         result.append(inv)
     return result, duplicates
@@ -224,10 +226,13 @@ def write_buyer_workbook(buyer: str, invoices: List[Invoice], chart: ChartOfAcco
 
 
 def generate(invoices: List[Invoice], chart: ChartOfAccounts, cfg: ToolConfig,
-             out_dir: str) -> Tuple[List[str], List[str]]:
+             out_dir: str) -> Tuple[List[str], List[str], List[str]]:
     """主生成流程：分组 -> 逐购买方输出 XLSX。
 
-    返回 (输出文件列表, 错误列表)。
+    返回 (输出文件列表, 校验错误列表, 重复告警列表)。
+
+    `warn` 策略的重复信息只进入重复告警；`error` 策略同时进入校验错误，
+    由 CLI 返回非零退出码。两种策略都只将首张重复发票写入凭证。
     """
     invoices, duplicate_messages = deduplicate_invoices(invoices, cfg.duplicate_policy)
     groups = group_by_buyer(invoices)
@@ -238,20 +243,20 @@ def generate(invoices: List[Invoice], chart: ChartOfAccounts, cfg: ToolConfig,
         errors.extend(errs)
     if cfg.duplicate_policy == "error":
         errors.extend(duplicate_messages)
-    elif duplicate_messages:
-        errors.extend(duplicate_messages)
-    return outputs, errors
+    return outputs, errors, duplicate_messages
 
 
 def write_validation_report(invoices: List[Invoice], outputs: List[str], errors: List[str],
-                            out_dir: str) -> str:
+                            out_dir: str,
+                            duplicate_warnings: Optional[List[str]] = None) -> str:
     """写入校验报告 Excel，便于财务留存和人工复核。"""
+    duplicate_warnings = duplicate_warnings or []
     wb = Workbook()
     ws = wb.active
     ws.title = "校验报告"
     ws.append([
         "来源文件", "购买方", "发票号码", "开票日期", "金额", "税额", "价税合计",
-        "信息完整", "借贷平衡", "解析告警", "校验问题"
+        "信息完整", "借贷平衡", "解析告警", "校验问题", "重复告警"
     ])
     for cell in ws[1]:
         cell.font = Font(bold=True)
@@ -274,6 +279,10 @@ def write_validation_report(invoices: List[Invoice], outputs: List[str], errors:
             "是" if inv.balance_ok() else "否",
             "; ".join(inv.parse_warnings),
             "; ".join(error_by_file.get(inv.source_file, [])),
+            "; ".join(
+                message for message in duplicate_warnings
+                if inv.source_file and inv.source_file in message
+            ),
         ])
 
     ws2 = wb.create_sheet("输出文件")
@@ -287,6 +296,12 @@ def write_validation_report(invoices: List[Invoice], outputs: List[str], errors:
     ws3["A1"].font = Font(bold=True)
     for err in errors:
         ws3.append([err])
+
+    ws4 = wb.create_sheet("重复告警")
+    ws4.append(["重复告警"])
+    ws4["A1"].font = Font(bold=True)
+    for message in duplicate_warnings:
+        ws4.append([message])
 
     report_path = Path(out_dir) / "校验报告.xlsx"
     report_path.parent.mkdir(parents=True, exist_ok=True)

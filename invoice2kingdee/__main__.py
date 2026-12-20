@@ -57,18 +57,18 @@ def main(argv=None) -> int:
         print(f"错误: {e}", file=sys.stderr)
         return 2
 
-    # 科目映射校验（进项票：应付账款、进项税额、兜底费用科目）
+    # 科目映射校验（进项票：应付账款、进项税额、规则目标科目、最终兜底科目）
     acct_codes = {
         "应付账款": cfg.accounts.payable,
         "进项税额": cfg.accounts.tax,
-        "兜底费用科目": cfg.accounts.expense,
     }
     # 映射规则中引用的目标科目也需存在
     for rule in cfg.mapping.rules:
         if rule.target_account:
             acct_codes[f"规则[{rule.id}]目标科目"] = rule.target_account
-    if cfg.mapping.default_account:
-        acct_codes["兜底科目(映射)"] = cfg.mapping.default_account
+    acct_codes["兜底费用科目"] = (
+        cfg.mapping.default_account or cfg.accounts.expense
+    )
     acct_errors = chart.validate_accounts(acct_codes)
     if acct_errors:
         for e in acct_errors:
@@ -86,8 +86,10 @@ def main(argv=None) -> int:
     print(f"共识别 {len(invoices)} 个发票文件")
 
     # 分组生成
-    outputs, errors = generate(invoices, chart, cfg, args.output)
-    report_path = write_validation_report(invoices, outputs, errors, args.output)
+    outputs, errors, duplicate_warnings = generate(invoices, chart, cfg, args.output)
+    report_path = write_validation_report(
+        invoices, outputs, errors, args.output, duplicate_warnings
+    )
 
     # 报告
     print(f"\n输出文件（{len(outputs)} 个）:")
@@ -99,6 +101,10 @@ def main(argv=None) -> int:
         print(f"\n校验问题（{len(errors)} 条）:")
         for e in errors:
             print(f"  - {e}")
+    if duplicate_warnings:
+        print(f"\n重复发票告警（{len(duplicate_warnings)} 条）:")
+        for message in duplicate_warnings:
+            print(f"  - {message}")
 
     # 解析告警
     warn_files = [inv for inv in invoices if inv.parse_warnings]
