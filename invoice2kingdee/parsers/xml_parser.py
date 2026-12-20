@@ -14,23 +14,29 @@ from ..models import Invoice
 # 数电发票 XML 常见字段名 -> 语义
 FIELD_MAP = {
     "购买方名称": "buyer_name",
-    "BuyerName": "buyer_name",
     "买方名称": "buyer_name",
+    "BuyerName": "buyer_name",
+    "BuyerNameRegister": "buyer_name",
     "开票日期": "invoice_date",
     "IssueDate": "invoice_date",
     "发票号码": "invoice_number",
     "InvoiceNumber": "invoice_number",
-    "发票号码 ": "invoice_number",
+    "InvoiceNo": "invoice_number",
     "合计金额": "amount",
     "TotalAmount": "amount",
     "不含税金额": "amount",
+    "Amount": "amount",
     "合计税额": "tax",
     "TotalTax": "tax",
+    "TaxTotal": "tax",
     "税额": "tax",
     "价税合计": "total",
     "TotalTax-includedAmount": "total",
+    "Tax-includedAmount": "total",
+    "TotalAmountWithTax": "total",
     "价税合计（大写）": "total_upper",
     "票据信息": "invoice_type",
+    "发票类型": "invoice_type",
 }
 
 
@@ -100,7 +106,7 @@ def _score_root(root) -> Invoice:
             elif key == "invoice_type" and not inv.invoice_type:
                 inv.invoice_type = value
 
-    # 兼容传统增值税 XML：<买方法定名称> 等中文标签直接携带值
+    # 兼容传统增值税 XML / 数电票导出 XML：字段直接位于标签中，如 <BuyerName>xxx</BuyerName>
     for el in root.iter():
         if not isinstance(el.tag, str):
             continue
@@ -108,18 +114,21 @@ def _score_root(root) -> Invoice:
         text = _text(el)
         if not text:
             continue
-        if local in ("购买方名称", "BuyerName", "买方名称") and not inv.buyer_name:
+        key = FIELD_MAP.get(local)
+        if key == "buyer_name" and not inv.buyer_name:
             inv.buyer_name = text
-        elif local in ("发票号码", "InvoiceNumber") and not inv.invoice_number:
-            inv.invoice_number = text
-        elif local in ("开票日期", "IssueDate") and not inv.invoice_date:
+        elif key == "invoice_date" and not inv.invoice_date:
             inv.invoice_date = _parse_date(text)
-        elif local in ("合计金额", "TotalAmount") and inv.amount is None:
+        elif key == "invoice_number" and not inv.invoice_number:
+            inv.invoice_number = text
+        elif key == "amount" and inv.amount is None:
             inv.amount = _parse_amount(text)
-        elif local in ("合计税额", "TotalTax") and inv.tax is None:
+        elif key == "tax" and inv.tax is None:
             inv.tax = _parse_amount(text)
-        elif local in ("价税合计",) and inv.total is None:
+        elif key == "total" and inv.total is None:
             inv.total = _parse_amount(text)
+        elif key == "invoice_type" and not inv.invoice_type:
+            inv.invoice_type = text
 
     # 发票项目
     for el in root.iter():
