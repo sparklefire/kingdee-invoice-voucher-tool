@@ -1,16 +1,42 @@
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# 虚拟环境
 .venv/
 venv/
+env/
 
-# 工具输出
+# 测试与缓存
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# 工具输出（运行产物，不入库）
 output/
+output_demo/
+output_demo_*/
+test_output/
 *.log
+
+# 临时文件（OCR / 中间产物）
+*.tmp
+*.bak
+~$*
 
 # macOS
 .DS_Store
-output_demo*/
 
-# IDE
+# IDE / 编辑器
 .idea/
+.vscode/
+
+# 敏感配置（含客户科目映射等，按需本地维护，不入库）
+# config.yaml 已作为默认示例入库；如新增含真实客户数据的配置请在此排除
