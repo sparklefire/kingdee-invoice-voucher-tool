@@ -17,6 +17,9 @@ class Invoice:
     items: List[str] = field(default_factory=list)  # 发票项目名称
     invoice_type: str = ""                # 发票类型描述（如：数电发票（增值税专用发票））
     parse_warnings: List[str] = field(default_factory=list)  # 解析告警
+    # 票面数据来源是否结构化。XML/OFD 以及含文本层的 PDF 为 True（数据可直接采信）；
+    # 图片与无文本层 PDF 经 OCR 识别为 False，金额类字段可能误读，默认不生成凭证。
+    structured: bool = False
 
     @property
     def is_complete(self) -> bool:

@@ -5,7 +5,8 @@ from invoice2kingdee.matcher import MappingConfig, MappingRule
 from invoice2kingdee.generator import (
     build_voucher_rows, validate_voucher, group_by_buyer,
     write_buyer_workbook, generate, write_validation_report, deduplicate_invoices, COLUMNS,
-    assign_voucher_numbers,
+    assign_voucher_numbers, build_manual_entry_rows, write_manual_entry_workbook,
+    MANUAL_ENTRY_COLUMNS,
 )
 from invoice2kingdee.models import Invoice
 
@@ -95,9 +96,10 @@ def test_generate_end_to_end(tmp_path):
         make_invoice(buyer="乙公司", src="3.xml", no="N3", amount=50.0, tax=3.0, total=53.0),
     ]
     out_dir = str(tmp_path / "out")
-    outputs, errors, duplicate_warnings = generate(invs, chart, cfg, out_dir)
+    outputs, errors, duplicate_warnings, manual_entry = generate(invs, chart, cfg, out_dir)
     assert errors == []
     assert duplicate_warnings == []
+    assert manual_entry == []
     assert len(outputs) == 2
     names = sorted(os.path.basename(p) for p in outputs)
     assert names == sorted(["甲公司.xlsx", "乙公司.xlsx"])
@@ -154,7 +156,8 @@ def test_write_validation_report(tmp_path):
     inv = make_invoice(buyer="甲公司", src="1.xml", no="N1")
     inv.parse_warnings.append("测试告警")
     out_dir = str(tmp_path / "out")
-    outputs, errors, duplicate_warnings = generate([inv], chart, cfg, out_dir)
+    outputs, errors, duplicate_warnings, manual_entry = generate([inv], chart, cfg, out_dir)
+    assert manual_entry == []
     report = write_validation_report(
         [inv], outputs, errors, out_dir, duplicate_warnings
     )
@@ -201,7 +204,8 @@ def test_voucher_and_entry_sequence_in_output(tmp_path):
         make_invoice(buyer="甲公司", src="2.xml", no="OTHER", amount=50.0, tax=3.0, total=53.0),
     ]
     out_dir = str(tmp_path / "out")
-    outputs, errors, duplicate_warnings = generate(invs, chart, cfg, out_dir)
+    outputs, errors, duplicate_warnings, manual_entry = generate(invs, chart, cfg, out_dir)
+    assert manual_entry == []
     # warn 策略下重复只告警，不阻断生成
     assert errors == []
     assert duplicate_warnings
@@ -232,7 +236,92 @@ def test_duplicate_error_policy_returns_errors(tmp_path):
         make_invoice(buyer="甲公司", src="1.pdf", no="SAME"),
     ]
     out_dir = str(tmp_path / "out")
-    outputs, errors, duplicate_warnings = generate(invs, chart, cfg, out_dir)
+    outputs, errors, duplicate_warnings, manual_entry = generate(invs, chart, cfg, out_dir)
+    assert manual_entry == []
     assert duplicate_warnings
     assert errors == duplicate_warnings
     assert all("重复" in message for message in errors)
+
+
+def test_require_structured_splits_ocr_invoices(tmp_path):
+    """--require-structured=True 时，OCR 来源发票进入待人工录入清单。"""
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    structured_inv = make_invoice(buyer="甲公司", src="a.xml", no="S1",
+                                   amount=100.0, tax=6.0, total=106.0)
+    structured_inv.structured = True
+    ocr_inv = make_invoice(buyer="乙公司", src="b.png", no="O1",
+                            amount=200.0, tax=12.0, total=212.0)
+    ocr_inv.structured = False
+    out_dir = str(tmp_path / "out")
+    outputs, errors, dup_warnings, manual_entry = generate(
+        [structured_inv, ocr_inv], chart, cfg, out_dir, require_structured=True
+    )
+    # 结构化发票正常生成凭证，OCR 发票进入待录入清单
+    assert len(outputs) == 1
+    assert len(manual_entry) == 1
+    assert manual_entry[0].source_file == "b.png"
+    assert not manual_entry[0].structured
+
+
+def test_require_structured_false_keeps_all(tmp_path):
+    """默认行为：structured=False 的发票仍生成凭证（向后兼容）。"""
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    inv1 = make_invoice(buyer="甲公司", src="a.xml", no="N1")
+    inv1.structured = True
+    inv2 = make_invoice(buyer="乙公司", src="b.png", no="N2")
+    inv2.structured = False
+    out_dir = str(tmp_path / "out")
+    outputs, errors, dup_warnings, manual_entry = generate(
+        [inv1, inv2], chart, cfg, out_dir, require_structured=False
+    )
+    # 两张发票均生成凭证
+    assert len(outputs) == 2
+    assert manual_entry == []
+
+
+def test_build_manual_entry_rows_basic(tmp_path):
+    """待人工录入清单行包含发票信息与科目建议。"""
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    inv = make_invoice(buyer="甲公司", seller="餐饮公司乙", src="scan.png", no="N1",
+                        amount=100.0, tax=6.0, total=106.0, items=["餐饮服务"])
+    inv.structured = False
+    rows = build_manual_entry_rows([inv], cfg.mapping, chart)
+    assert len(rows) == 1
+    assert rows[0]["购买方"] == "甲公司"
+    assert rows[0]["销售方"] == "餐饮公司乙"
+    assert rows[0]["来源文件"] == "scan.png"
+    # 建议科目来自规则匹配（餐饮+seller含"餐饮"→命中 local_dining→6602.04 或兜底）
+    assert rows[0]["建议借方科目"]  # 非空
+
+
+def test_build_manual_entry_rows_balance_check(tmp_path):
+    """核对要点在借贷不平时非空。"""
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    inv = make_invoice(buyer="甲公司", src="x.png", no="N1",
+                        amount=100.0, tax=6.0, total=999.0)  # total != amount+tax
+    inv.structured = False
+    rows = build_manual_entry_rows([inv], cfg.mapping, chart)
+    assert rows[0]["核对要点"]  # 非空，提示价税合计不一致
+
+
+def test_write_manual_entry_workbook(tmp_path):
+    """待人工录入 XLSX 工作表存在且包含列定义。"""
+    chart = ChartOfAccounts.load("科目.xls")
+    cfg = make_cfg()
+    inv = make_invoice(buyer="甲公司", src="y.png", no="N1")
+    inv.structured = False
+    out_dir = str(tmp_path / "out")
+    path = write_manual_entry_workbook([inv], chart, cfg, out_dir)
+    assert path.endswith("待人工录入清单.xlsx")
+    import openpyxl
+    wb = openpyxl.load_workbook(path)
+    ws = wb["待人工录入"]
+    # 列名与常量一致
+    header = [cell.value for cell in ws[1]]
+    assert header == MANUAL_ENTRY_COLUMNS
+    # 有 1 行数据（表头+1）
+    assert ws.max_row == 2

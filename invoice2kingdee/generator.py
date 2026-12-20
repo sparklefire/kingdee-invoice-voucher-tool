@@ -16,7 +16,7 @@ from openpyxl.styles import Font
 
 from .chart import ChartOfAccounts
 from .config import ToolConfig
-from .matcher import AccountMatcher
+from .matcher import AccountMatcher, MappingConfig
 from .models import Invoice
 
 # KIS旗舰版.xlsx 模板 36 列（顺序与模板一致）
@@ -142,6 +142,57 @@ def group_by_buyer(invoices: List[Invoice]) -> Dict[str, List[Invoice]]:
     return groups
 
 
+MANUAL_ENTRY_COLUMNS = [
+    "序号", "来源文件", "购买方", "销售方", "发票号码", "开票日期",
+    "发票项目", "不含税金额", "税额", "价税合计", "建议借方科目",
+    "核对要点", "录入确认",
+]
+
+
+def build_manual_entry_rows(invoices: List[Invoice], mapping: MappingConfig,
+                            chart: ChartOfAccounts) -> List[Dict]:
+    """为待人工录入的发票生成清单行。
+
+    用于 OCR 来源发票：金额字段可能误读，不生成凭证，只提供录入参考。
+    建议科目仍按 mapping_rules 匹配，供录入人员参考；匹配失败时留空。
+    """
+    matcher = AccountMatcher(mapping)
+    rows = []
+    for idx, inv in enumerate(invoices, 1):
+        try:
+            suggestion = matcher.match(inv.items, inv.buyer_name, inv.seller_name)
+        except Exception:  # noqa: BLE001 匹配失败不影响清单生成
+            suggestion = ""
+        suggestion_name = chart.name_of(suggestion) if suggestion else None
+        if suggestion and suggestion_name:
+            suggestion = f"{suggestion} {suggestion_name}"
+        notes = []
+        if not inv.balance_ok():
+            notes.append("价税合计与金额+税额不一致，须核对原始发票")
+        if not inv.invoice_number:
+            notes.append("未识别到发票号码")
+        if not inv.buyer_name:
+            notes.append("未识别到购买方名称")
+        if not inv.seller_name:
+            notes.append("未识别到销售方名称，费用科目可能需人工判定")
+        rows.append({
+            "序号": idx,
+            "来源文件": inv.source_file,
+            "购买方": inv.buyer_name or "",
+            "销售方": inv.seller_name or "",
+            "发票号码": inv.invoice_number or "",
+            "开票日期": inv.invoice_date or "",
+            "发票项目": " ".join(inv.items),
+            "不含税金额": inv.amount,
+            "税额": inv.tax,
+            "价税合计": inv.total,
+            "建议借方科目": suggestion,
+            "核对要点": "; ".join(notes),
+            "录入确认": "",
+        })
+    return rows
+
+
 def assign_voucher_numbers(invoices: List[Invoice], start_voucher_no: int) -> Dict[str, int]:
     """按发票编号分配凭证号。
 
@@ -226,16 +277,28 @@ def write_buyer_workbook(buyer: str, invoices: List[Invoice], chart: ChartOfAcco
 
 
 def generate(invoices: List[Invoice], chart: ChartOfAccounts, cfg: ToolConfig,
-             out_dir: str) -> Tuple[List[str], List[str], List[str]]:
+             out_dir: str,
+             require_structured: bool = False) -> Tuple[List[str], List[str], List[str], List[Invoice]]:
     """主生成流程：分组 -> 逐购买方输出 XLSX。
 
-    返回 (输出文件列表, 校验错误列表, 重复告警列表)。
+    返回 (输出文件列表, 校验错误列表, 重复告警列表, 待人工录入发票列表)。
 
     `warn` 策略的重复信息只进入重复告警；`error` 策略同时进入校验错误，
     由 CLI 返回非零退出码。两种策略都只将首张重复发票写入凭证。
+
+    `require_structured=True` 时，OCR 来源发票（图片、无文本层 PDF）不生成凭证，
+    改为进入待人工录入清单，金额以人工核对原始发票为准。
     """
     invoices, duplicate_messages = deduplicate_invoices(invoices, cfg.duplicate_policy)
-    groups = group_by_buyer(invoices)
+
+    manual_entry: List[Invoice] = []
+    if require_structured:
+        voucher_invoices = [inv for inv in invoices if inv.structured]
+        manual_entry = [inv for inv in invoices if not inv.structured]
+    else:
+        voucher_invoices = invoices
+
+    groups = group_by_buyer(voucher_invoices)
     outputs, errors = [], []
     for buyer, invs in groups.items():
         path, errs = write_buyer_workbook(buyer, invs, chart, cfg, out_dir)
@@ -243,7 +306,7 @@ def generate(invoices: List[Invoice], chart: ChartOfAccounts, cfg: ToolConfig,
         errors.extend(errs)
     if cfg.duplicate_policy == "error":
         errors.extend(duplicate_messages)
-    return outputs, errors, duplicate_messages
+    return outputs, errors, duplicate_messages, manual_entry
 
 
 def write_validation_report(invoices: List[Invoice], outputs: List[str], errors: List[str],
@@ -307,3 +370,30 @@ def write_validation_report(invoices: List[Invoice], outputs: List[str], errors:
     report_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(report_path))
     return str(report_path)
+
+
+def write_manual_entry_workbook(invoices: List[Invoice], chart: ChartOfAccounts,
+                                cfg: ToolConfig, out_dir: str) -> str:
+    """写出待人工录入清单 XLSX。
+
+    仅在存在 OCR 来源发票时生成，供录入人员逐张核对原始发票后手工录入金蝶。
+    """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "待人工录入"
+    ws.append(MANUAL_ENTRY_COLUMNS)
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+
+    for row in build_manual_entry_rows(invoices, cfg.mapping, chart):
+        ws.append([row.get(col) for col in MANUAL_ENTRY_COLUMNS])
+
+    widths = {"A": 6, "B": 34, "C": 26, "D": 26, "E": 22, "F": 12,
+              "G": 30, "H": 14, "I": 12, "J": 14, "K": 16, "L": 44, "M": 12}
+    for col, width in widths.items():
+        ws.column_dimensions[col].width = width
+
+    path = Path(out_dir) / "待人工录入清单.xlsx"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(path))
+    return str(path)

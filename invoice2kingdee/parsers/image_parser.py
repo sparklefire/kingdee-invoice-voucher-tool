@@ -21,4 +21,7 @@ def parse(path: Path) -> Invoice:
     if not lines:
         inv.parse_warnings.append("图片未识别到文本")
         return inv
-    return text_util.fill_invoice(inv, lines)
+    inv = text_util.fill_invoice(inv, lines)
+    # 图片票面完全依赖 OCR，金额字段可能误读，标记为非结构化来源
+    inv.structured = False
+    return inv

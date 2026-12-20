@@ -40,6 +40,7 @@ def _ocr_pdf(path: Path) -> str:
 
 def parse(path: Path) -> Invoice:
     inv = Invoice(source_file=path.name)
+    structured = True
     try:
         text = _extract_text(path)
     except Exception as e:  # noqa: BLE001
@@ -49,6 +50,7 @@ def parse(path: Path) -> Invoice:
     if len(text.strip()) < 20:
         # 无文本层或文本过少，视为扫描件
         inv.parse_warnings.append("PDF 无文本层，使用 OCR 识别")
+        structured = False
         try:
             text = _ocr_pdf(path)
         except Exception as e:  # noqa: BLE001
@@ -60,4 +62,6 @@ def parse(path: Path) -> Invoice:
         return inv
 
     # 数电票 PDF 常把标签和值放在同一行不同位置，合并部分行提升识别率
-    return text_util.fill_invoice(inv, lines)
+    inv = text_util.fill_invoice(inv, lines)
+    inv.structured = structured
+    return inv

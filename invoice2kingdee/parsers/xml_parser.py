@@ -152,6 +152,8 @@ def _score_root(root) -> Invoice:
     if inv.total is None and inv.amount is not None and inv.tax is not None:
         inv.total = round(inv.amount + inv.tax, 2)
         inv.parse_warnings.append("价税合计缺失，按 金额+税额 推算")
+    # XML 为结构化票面数据，金额字段可直接采信
+    inv.structured = True
     return inv
 
 
